@@ -1,0 +1,8 @@
+{
+  "name": "TruKings",
+  "description": "Truco Venezolano online para 2 y 4 jugadores con La Vira, Perico y Perica, Envido abierto, Flor a Ley, consultas en mesa e IA adaptativa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,234 @@
+export type Suit = 'oros' | 'copas' | 'espadas' | 'bastos';
+export type Rank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 10 | 11 | 12;
+
+export interface Card {
+  id: string;
+  suit: Suit;
+  rank: Rank;
+}
+
+export type GameMode = '1v1' | '2v2';
+export type TeamId = 0 | 1;
+
+export type HandPhase =
+  | 'LOBBY'
+  | 'DEALING_PEEK'
+  | 'PLAYING'
+  | 'HAND_END'
+  | 'MATCH_END';
+
+export type TrucoLevel = 0 | 1 | 2 | 3 | 4;
+// 0 = none (1 pt), 1 = Truco (2 pts), 2 = Retruco (3 pts), 3 = Vale Nueve (9 pts), 4 = Vale Juego (24 pts)
+
+export type JuegoQueryAnswer =
+  | 'Tengo juego / Vente'
+  | 'Tengo algo'
+  | 'No tengo nada';
+
+export type EnvidoQueryAnswer =
+  | 'Envido Alto'
+  | 'Envido Medio'
+  | 'Envido Bajo'
+  | 'Nada / No ligo';
+
+export type QueryType = 'juego' | 'envido';
+
+export interface TableQuery {
+  id: string;
+  fromSeat: number;
+  toSeat: number;
+  type: QueryType;
+  questionText: string;
+  answerText?: JuegoQueryAnswer | EnvidoQueryAnswer;
+  timestamp: number;
+}
+
+export interface SpeechBubble {
+  seat: number;
+  playerName: string;
+  text: string;
+  kind: 'canto' | 'query' | 'reply' | 'system';
+  timestamp: number;
+}
+
+export interface PendingEnvido {
+  calledBySeat: number;
+  calledByTeam: TeamId;
+  awaitingTeam: TeamId;
+  currentStake: number;
+  declineStake: number;
+  isFalta: boolean;
+  history: Array<{ seat: number; label: string; stake: number }>;
+  deferredToPartnerBySeat?: number | null;
+}
+
+export interface PendingFlor {
+  calledBySeat: number;
+  calledByTeam: TeamId;
+  awaitingTeam: TeamId;
+  level: 1 | 2 | 3; // 1 = Flor (3), 2 = Contraflor (6), 3 = Contraflor al Resto
+  currentStake: number;
+  declineStake: number;
+  isALey: boolean;
+}
+
+export interface PendingTruco {
+  calledBySeat: number;
+  calledByTeam: TeamId;
+  awaitingTeam: TeamId;
+  level: 1 | 2 | 3 | 4;
+  acceptStake: number;
+  declineStake: number;
+}
+
+export type PartnerDirective = 'voy' | 'juega_pequeno' | 'juega_alto' | 'pasa';
+
+
+export interface PlayedCard {
+  seat: number;
+  team: TeamId;
+  card: Card;
+  faceDown?: boolean;
+  bazaIndex?: number;
+}
+
+export interface PlayerSeat {
+  seat: number;
+  team: TeamId;
+  id: string;
+  name: string;
+  isBot: boolean;
+  connected: boolean;
+  hand: Card[];
+  playedCards: PlayedCard[];
+  peekedPartnerCard?: Card | null;
+  hasFlor: boolean;
+  florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley';
+  envidoPoints: number;
+  florPoints: number;
+  folded: boolean;
+}
+
+export interface PartnerProfile {
+  userId: string;
+  userEmail: string;
+  bluff_rate: number;      // 0..1
+  ley_tendency: number;    // 0..1
+  aggression_score: number;// 0..1
+  query_trust: number;     // 0..1
+  hands_observed: number;
+  matches_played: number;
+  matches_won: number;
+  last_adaptation_note: string;
+  updated_at: number;
+}
+
+export interface HandEventLog {
+  id: string;
+  text: string;
+  team?: TeamId;
+  timestamp: number;
+}
+
+export interface HandResultSummary {
+  winnerTeam: TeamId;
+  reason: string;
+  pointsAwarded: Array<{ team: TeamId; label: string; points: number }>;
+  revealedHands: Array<{
+    seat: number;
+    name: string;
+    team: TeamId;
+    cards: Card[];
+    envidoPoints: number;
+    hasFlor: boolean;
+  }>;
+}
+
+export interface TrucoGameState {
+  roomId: string;
+  roomCode: string;
+  mode: GameMode;
+  phase: HandPhase;
+  hostUserId: string;
+  scores: [number, number];
+  dealerSeat: number;
+  manoSeat: number;
+  turnSeat: number;
+  bazaIndex: 0 | 1 | 2;
+  bazaWinners: Array<TeamId | 'parda'>;
+  currentBazaCards: PlayedCard[];
+  allBazasCards: PlayedCard[][];
+  vira: Card | null;
+  deckRemaining: number;
+  seats: PlayerSeat[];
+
+  // Betting states
+  envidoResolved: boolean;
+  envidoDisputedByPartnerOnly: boolean[]; // indexed by seat if hiding Flor A Ley
+  pendingEnvido: PendingEnvido | null;
+
+  florResolved: boolean;
+  pendingFlor: PendingFlor | null;
+
+  trucoLevel: TrucoLevel;
+  trucoOwnerTeam: TeamId | null; // team that holds "el quiero" (can raise next)
+  pendingTruco: PendingTruco | null;
+
+  // Queries & directives
+  activeQuery: TableQuery | null;
+  teamDirectives: [PartnerDirective | null, PartnerDirective | null];
+  bubbles: SpeechBubble[];
+  logs: HandEventLog[];
+  handSummary: HandResultSummary | null;
+  matchWinnerTeam: TeamId | null;
+  handNumber: number;
+  peekReadySeats: number[];
+}
+
+export interface RoomSummary {
+  roomId: string;
+  roomCode: string;
+  mode: GameMode;
+  phase: HandPhase;
+  hostName: string;
+  humanCount: number;
+  botCount: number;
+  maxSeats: number;
+  scores: [number, number];
+}
+
+export interface KingsUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  isPremium: boolean;
+}
+
+export type PlayerAction =
+  | { type: 'start_match' }
+  | { type: 'next_hand' }
+  | { type: 'rematch' }
+  | { type: 'finish_peek' }
+  | { type: 'configure_seat'; seat: number; action: 'add_bot' | 'clear_seat' }
+  | { type: 'switch_mode'; mode: GameMode }
+  | { type: 'play_card'; cardId: string; faceDown?: boolean }
+  | { type: 'call_envido'; amount: number; isFalta?: boolean }
+  | { type: 'accept_envido' }
+  | { type: 'decline_envido' }
+  | { type: 'defer_envido_to_partner' }
+  | { type: 'raise_envido'; addAmount: number; isFalta?: boolean }
+  | { type: 'sing_flor_entrada' }
+  | { type: 'sing_flor_ley' }
+  | { type: 'hide_flor_ley' }
+  | { type: 'accept_flor' }
+  | { type: 'raise_flor'; level: 2 | 3 }
+  | { type: 'call_truco' }
+  | { type: 'accept_truco' }
+  | { type: 'decline_truco' }
+  | { type: 'raise_truco' }
+  | { type: 'fold_mazo' }
+  | { type: 'ask_query'; queryType: QueryType }
+  | { type: 'answer_query'; answer: JuegoQueryAnswer | EnvidoQueryAnswer }
+  | { type: 'send_directive'; directive: PartnerDirective };
+

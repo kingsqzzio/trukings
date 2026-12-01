@@ -1,0 +1,15 @@
+{
+  "name": "TruKings",
+  "slug": "trukings",
+  "description": "Truco Venezolano online para 2 y 4 jugadores con La Vira, Perico y Perica, Envido abierto, Flor y Salir a Ley, consultas en mesa e IA adaptativa.",
+  "category": "games",
+  "route_path": "/trukings/",
+  "render_url": "auto",
+  "render_type": "web_service",
+  "build_command": "npm install && npm run build",
+  "start_command": "npm start",
+  "status": "active",
+  "is_public": false,
+  "icon": "Spade",
+  "image": "/trukings/cover.png"
+}
