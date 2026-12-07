@@ -76,43 +76,43 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
 
           <section className="space-y-2">
             <h3 className="font-display text-base font-semibold text-[#F5C542]">
-              3. Envido Abierto (Máximo 37 pts)
+              3. Envido Abierto (Se muestra al finalizar la mano)
             </h3>
             <p>
-              Solo se canta en la primera baza antes de jugar carta. Suma dos cartas de la misma pinta + 20 (figuras valen 0).
+              Se canta solo en la 1.ª baza antes de jugar carta, sin decir cuántos puntos tienes. Suma dos cartas de la misma pinta + 20 (figuras valen 0). Los puntos de envite se revelan y definen al terminar la mano.
             </p>
             <p className="text-[#CBD8D1]">
-              <strong>Perico (30)</strong> y <strong>Perica (29)</strong> ligan con cualquier carta (Perico + 7 = 37 pts). Puedes envidar 2 pts, elegir cualquier cantidad personalizada o cantar <strong>Falta Envido</strong> (puntos que le faltan al líder para 12 en Malas o 24 en Buenas).
-            </p>
-          </section>
-
-          <section className="space-y-2">
-            <h3 className="font-display text-base font-semibold text-[#F5C542]">
-              4. La Flor y Salir a Ley
-            </h3>
-            <p className="text-[#CBD8D1]">
-              Tienes Flor con 3 cartas de la misma pinta, Perico/Perica + 2 de la misma pinta, o Perico + Perica + cualquier carta (vale 3 pts, subible a Contraflor / Al Resto).
-            </p>
-            <p className="text-[#CBD8D1]">
-              <strong>Salir a Ley:</strong> Puedes ocultar tu Flor en la 1.ª baza para que tu compañero dispute Envido normalmente, y cantarla obligatoriamente como <strong>Flor (A Ley)</strong> antes de tirar tu 2.ª carta.
+              <strong>Perico (30)</strong> y <strong>Perica (29)</strong> ligan con cualquier carta (Perico + 7 = 37 pts). Gana el envite mayor, o la Flor si hay.
             </p>
           </section>
 
           <section className="space-y-2">
             <h3 className="font-display text-base font-semibold text-[#F5C542]">
-              5. Truco, Pasando y Pardas
+              4. La Flor, Con Flor Envido y Salir A Ley
             </h3>
             <p className="text-[#CBD8D1]">
-              Escala: Sin cantar (1) · Truco (2) · Retruco (3) · Vale Nueve (9) · Vale Juego (24). Las cartas quedan apiladas frente a quien las jugó; al jugar <strong>Pasando</strong> volteas tu carta (vale 0, un 4 la mata). Si empata la 1.ª baza define la 2.ª; si empata la 2.ª gana quien ganó la 1.ª; triple empate gana el <strong>Mano</strong>.
+              Tienes Flor con 3 cartas de la misma pinta, Perico/Perica + 2 de la misma pinta, o Perico + Perica + cualquier carta. Al cantar Flor en 1.ª o 2.ª baza no se dicen los puntos: se revelan al final de la mano. Si ambos equipos tienen Flor, compiten los envites de sus flores (Con Flor Envido, Contraflor o Al Resto).
+            </p>
+            <p className="text-[#CBD8D1]">
+              <strong>Salir A Ley:</strong> No requiere tener Flor; puedes salir A Ley o sin Ley jugando Truco y Envido normalmente. Quien tiene Flor y sale A Ley en 1.ª baza debe cantar ¡Flor! antes de jugar su 2.ª carta.
             </p>
           </section>
 
           <section className="space-y-2">
             <h3 className="font-display text-base font-semibold text-[#F5C542]">
-              6. Primera Carta Vista, Directivas y Consultas (2v2)
+              5. Sentido Anti-Reloj, Truco y Pasando
             </h3>
             <p className="text-[#CBD8D1]">
-              Al repartir en 2v2 ves la primera carta que recibe tu compañero. Usa <strong>¡Voy!</strong> para que tu compañero busque ganar la ronda, <strong>Que pase</strong> para que juegue volteado, o <strong>Consultar Juego / Envido</strong> para coordinarse en mesa.
+              Se reparte y se juega en <strong>sentido anti-reloj</strong> (la Vira queda a la derecha del repartidor señalando al Mano). Escala: Sin cantar (1) · Truco (3) · Retruco (6) · Vale Nueve (9) · La Falta. La 1.ª carta de cada jugador siempre va visible; la 2.ª y 3.ª carta de cualquier jugador pueden jugarse volteadas (pasando). Al finalizar la mano, si hubo envite querido o flor, se muestran las cartas del envite/flor de ambos lados.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-[#F5C542]">
+              6. Señales y Consultas (2v2)
+            </h3>
+            <p className="text-[#CBD8D1]">
+              Al repartir en 2v2 ves la primera carta que recibe tu compañero. Toca el nombre o ícono de tu compañero para consultar con <strong>¿Voy?</strong>, <strong>¿Qué tienes?</strong> (cuando te cantan Truco) o <strong>¿Envite?</strong>, o indicar <strong>Voy</strong>, <strong>Juega pequeño</strong>, <strong>Juega alto</strong> o <strong>Juega pasando</strong>.
             </p>
           </section>
         </div>

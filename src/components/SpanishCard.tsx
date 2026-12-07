@@ -6,7 +6,7 @@ interface SpanishCardProps {
   card?: Card;
   vira?: Card | null;
   faceDown?: boolean;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg';
   clickable?: boolean;
   disabled?: boolean;
   selected?: boolean;
@@ -18,10 +18,11 @@ interface SpanishCardProps {
 const CARD_BACK_URL = '/trukings/src/assets/images/spanish_card_back_1796098079303.jpg';
 
 const SIZE_CLASSES = {
-  xs: 'w-12 h-18 rounded-md',
-  sm: 'w-16 h-24 rounded-lg',
-  md: 'w-22 h-33 sm:w-24 sm:h-36 rounded-xl',
-  lg: 'w-26 h-39 sm:w-30 sm:h-45 rounded-xl',
+  xxs: 'w-7 h-10.5 sm:w-8 sm:h-12 rounded',
+  xs: 'w-11 h-16.5 sm:w-12 sm:h-18 rounded-md',
+  sm: 'w-14 h-21 sm:w-16 sm:h-24 rounded-lg',
+  md: 'w-17 h-25.5 sm:w-22 sm:h-33 rounded-xl',
+  lg: 'w-19 h-28.5 sm:w-26 sm:h-39 rounded-xl',
 };
 
 const SUIT_COLORS: Record<Suit, { primary: string; secondary: string; text: string }> = {
@@ -168,7 +169,7 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
       )}
 
       {/* Perico / Perica badge */}
-      {isTopTrump && size !== 'xs' && (
+      {isTopTrump && size !== 'xs' && size !== 'xxs' && (
         <span className="pointer-events-none absolute top-1 right-1 rounded bg-[#0B2419]/95 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[#F5C542] uppercase shadow">
           {specialTag}
         </span>
@@ -176,7 +177,7 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
 
       {/* Partner peek label */}
       {peekLabel && (
-        <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-[#0F5132]/95 px-1.5 py-0.5 text-[9px] font-bold text-[#A7F3D0] shadow">
+        <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-[#0F5132]/95 px-1 py-0.5 text-[8px] font-bold text-[#A7F3D0] shadow">
           {peekLabel}
         </span>
       )}

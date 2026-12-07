@@ -16,6 +16,26 @@ class SoundEngine {
     return this.ctx;
   }
 
+  /**
+   * Call on user tap/click so mobile browsers allow AudioContext & speechSynthesis for subsequent bot cantos.
+   */
+  public unlock() {
+    if (typeof window === 'undefined') return;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices();
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   public playCardSnap() {
     const ctx = this.getCtx();
     if (!ctx) return;
@@ -89,31 +109,33 @@ class SoundEngine {
   }
 
   /**
-   * Synthesizes spoken voice for Truco cantos (Truco, Envido, Flor, Quiero, etc.)
-   * Plays even if sound effects are muted, fulfilling the user's explicit requirement:
-   * "si estamos en modo silencio podemos hacer que al cantar truco, envidar o decir flor, se escuche?"
+   * Synthesizes spoken voice for ALL Truco cantos and responses (Truco, Envido, Flor, Quiero, No quiero, etc.)
+   * Silenced completely whenever the game is muted.
    */
   public speakCanto(rawPhrase: string) {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
-      // Clean and normalize text for expressive Spanish speech
       let phrase = rawPhrase
-        .replace(/[¡!¿?]/g, '')
+        .replace(/[¡!¿?()]/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim();
 
-      // Normalize common game terms
-      if (/^envido\s*\(\d+\)/i.test(phrase)) {
-        phrase = '¡Envido!';
-      } else if (/^envido\s+\d+/i.test(phrase)) {
-        phrase = phrase.replace(/envido/i, '¡Envido');
+      if (/^envido\s*\d+/i.test(phrase)) {
+        phrase = phrase.replace(/^envido\s+/i, 'Envido ');
       }
-
       if (!phrase) return;
 
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      // Only cancel if multiple utterances are already queued to avoid cutting off back-to-back cantos
+      if (window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+
       const utterance = new SpeechSynthesisUtterance(phrase);
       utterance.lang = 'es-VE';
-      utterance.rate = 1.05;
+      utterance.rate = 1.06;
       utterance.pitch = 1.0;
       utterance.volume = 1.0;
 

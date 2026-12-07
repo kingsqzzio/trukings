@@ -98,13 +98,21 @@ export default function App() {
                 soundFx.playDeal();
               } else if (next.currentBazaCards.length > prev.currentBazaCards.length) {
                 soundFx.playCardSnap();
-              } else if (next.bubbles.length > prev.bubbles.length) {
-                soundFx.playCanto();
-                const lastBubble = next.bubbles[next.bubbles.length - 1];
-                if (lastBubble) {
-                  soundFx.speakCanto(lastBubble.text);
-                }
               }
+
+              // Pronounce EVERY newly added bubble independently (fixes missed Quiero/No quiero when same seat replaces a bubble)
+              const prevKeys = new Set(
+                prev.bubbles.map((b) => `${b.seat}:${b.timestamp}:${b.text}`)
+              );
+              const freshBubbles = next.bubbles.filter(
+                (b) => !prevKeys.has(`${b.seat}:${b.timestamp}:${b.text}`)
+              );
+              if (freshBubbles.length > 0) {
+                soundFx.playCanto();
+                const latest = freshBubbles[freshBubbles.length - 1];
+                soundFx.speakCanto(latest.text);
+              }
+
               if (prev.phase !== 'MATCH_END' && next.phase === 'MATCH_END') {
                 soundFx.playVictory();
                 clearActiveRoomCode();
@@ -242,6 +250,7 @@ export default function App() {
   };
 
   const handleSendAction = (action: PlayerAction) => {
+    soundFx.unlock();
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'action', action }));
     } else {
@@ -260,6 +269,13 @@ export default function App() {
   const handleToggleMute = () => {
     const next = !muted;
     soundFx.muted = next;
+    if (next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
     setMuted(next);
   };
 

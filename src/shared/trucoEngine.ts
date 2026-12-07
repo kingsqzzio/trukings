@@ -175,6 +175,68 @@ export function calculateEnvido(cards: Card[], vira: Card | null): number {
 }
 
 /**
+ * Returns ONLY the exact subset of cards (1 or 2 cards) that form the player's highest Envido score.
+ */
+export function getBestEnvidoCards(cards: Card[], vira: Card | null): Card[] {
+  if (cards.length === 0) return [];
+
+  const pericoIdx = cards.findIndex((c) => isPerico(c, vira));
+  const pericaIdx = cards.findIndex((c) => isPerica(c, vira));
+
+  if (pericoIdx !== -1) {
+    let bestOtherIdx = -1;
+    let bestVal = -1;
+    for (let i = 0; i < cards.length; i++) {
+      if (i === pericoIdx) continue;
+      const val = 30 + (i === pericaIdx ? 0 : envidoFaceValue(cards[i]));
+      if (val > bestVal) {
+        bestVal = val;
+        bestOtherIdx = i;
+      }
+    }
+    return bestOtherIdx !== -1 ? [cards[pericoIdx], cards[bestOtherIdx]] : [cards[pericoIdx]];
+  }
+
+  if (pericaIdx !== -1) {
+    let bestOtherIdx = -1;
+    let bestVal = -1;
+    for (let i = 0; i < cards.length; i++) {
+      if (i === pericaIdx) continue;
+      const val = 29 + envidoFaceValue(cards[i]);
+      if (val > bestVal) {
+        bestVal = val;
+        bestOtherIdx = i;
+      }
+    }
+    return bestOtherIdx !== -1 ? [cards[pericaIdx], cards[bestOtherIdx]] : [cards[pericaIdx]];
+  }
+
+  let bestPair: [Card, Card] | null = null;
+  let bestPairVal = -1;
+  let bestSingle: Card = cards[0];
+  let bestSingleVal = envidoFaceValue(cards[0]);
+
+  for (let i = 0; i < cards.length; i++) {
+    const sv = envidoFaceValue(cards[i]);
+    if (sv > bestSingleVal) {
+      bestSingleVal = sv;
+      bestSingle = cards[i];
+    }
+    for (let j = i + 1; j < cards.length; j++) {
+      if (cards[i].suit === cards[j].suit) {
+        const pairVal = 20 + envidoFaceValue(cards[i]) + envidoFaceValue(cards[j]);
+        if (pairVal > bestPairVal) {
+          bestPairVal = pairVal;
+          bestPair = [cards[i], cards[j]];
+        }
+      }
+    }
+  }
+
+  return bestPair ?? [bestSingle];
+}
+
+/**
  * Flor condition:
  * - 3 cards of same suit, OR
  * - Perico or Perica + 2 cards of same suit, OR
@@ -251,13 +313,17 @@ export function getRecommendedJuegoAnswer(
   const maxPower = Math.max(...powers, 0);
   const mediumCount = powers.filter((p) => p >= 65).length;
 
-  // High: Perico (100), Perica (95), Espadilla (90), Bastillo (85)
+  // High: Perico (100), Perica (95), Espadilla (90), Bastillo (85), or multiple good cards
   if (maxPower >= 85 || mediumCount >= 2) {
-    return 'Tengo juego / Vente';
+    return '¡Vente / Voy!';
   }
-  // Medium: 7 bravo (75-80), 3 (70), 2 (65)
-  if (maxPower >= 65) {
+  // Solid: 7 bravo (75-80), 3 (70)
+  if (maxPower >= 70) {
     return 'Tengo algo';
+  }
+  // Modest / Poco: 2 (65), Ases falsos (60), 12 (52-58)
+  if (maxPower >= 52) {
+    return 'Tengo poco';
   }
   return 'No tengo nada';
 }
@@ -267,11 +333,12 @@ export function getRecommendedEnvidoAnswer(
   vira: Card | null
 ): EnvidoQueryAnswer {
   const pts = calculateEnvido(cards, vira);
-  if (pts >= 30) return 'Envido Alto';
-  if (pts >= 27) return 'Envido Medio';
-  if (pts >= 20) return 'Envido Bajo';
+  if (pts >= 30) return 'Envite Alto';
+  if (pts >= 27) return 'Envite Medio';
+  if (pts >= 20) return 'Envite Bajo';
   return 'Nada / No ligo';
 }
+
 
 export function getNextSeat(seat: number, totalSeats: number): number {
   return (seat + 1) % totalSeats;

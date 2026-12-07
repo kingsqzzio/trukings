@@ -89,7 +89,7 @@ export const MalasBuenasScoreboard: React.FC<MalasBuenasScoreboardProps> = ({
         <span className="font-mono-tabular text-sm font-black text-[#10B981]">
           {myScore}
         </span>
-        <div className="hidden xs:flex items-center">
+        <div className="hidden sm:flex items-center">
           <MiniFosforos score={myScore} accent="#10B981" />
         </div>
       </div>
@@ -104,7 +104,7 @@ export const MalasBuenasScoreboard: React.FC<MalasBuenasScoreboardProps> = ({
         <span className="font-mono-tabular text-sm font-black text-[#F97316]">
           {rivalScore}
         </span>
-        <div className="hidden xs:flex items-center">
+        <div className="hidden sm:flex items-center">
           <MiniFosforos score={rivalScore} accent="#F97316" />
         </div>
       </div>
