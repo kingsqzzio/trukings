@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="felt_bg">#081911</color>
+    <color name="felt_surface">#102C1E</color>
+    <color name="gold_accent">#D4A843</color>
+    <color name="gold_text">#F6E3B4</color>
+    <color name="white_soft">#F3F4F6</color>
+    <color name="muted_text">#A7C4B5</color>
+</resources>

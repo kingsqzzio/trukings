@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TruKings</string>
+    <string name="app_subtitle">Truco Venezolano Online &amp; IA Adaptativa</string>
+    <string name="google_sign_in_cta">Continuar con Google</string>
+    <string name="google_sign_in_desc">Inicia sesión con tu cuenta de Google para jugar en línea y recuperar tu perfil, historial y compañero bot.</string>
+    <string name="checking_session">Verificando sesión…</string>
+    <string name="missing_client_id">Configura GOOGLE_WEB_CLIENT_ID en las variables del repositorio para habilitar el acceso con Google en esta compilación.</string>
+</resources>

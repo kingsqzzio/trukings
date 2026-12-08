@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { Download, LogOut, RotateCcw, X } from 'lucide-react';
 import type { PartnerProfile } from '../shared/trucoTypes';
 
 interface PartnerProfileDrawerProps {
@@ -45,6 +45,8 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
   onReset,
 }) => {
   if (!open || !profile) return null;
+
+  const nativeBridge = typeof window !== 'undefined' ? window.TruKingsNative : undefined;
 
   return (
     <div
@@ -109,6 +111,37 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
               hint="Compara tus respuestas en mesa con las cartas reales al final de la mano para calibrar el peso de tus consejos."
             />
           </div>
+
+          {nativeBridge && (
+            <div className="mt-6 rounded-xl border border-white/15 bg-[#0A1E14] p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs text-[#BAC8C0]">
+                <span>Cuenta: {profile.userEmail}</span>
+                <span>APK {nativeBridge.getAppVersion?.() || ''}</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {nativeBridge.checkForUpdates && (
+                  <button
+                    type="button"
+                    onClick={() => nativeBridge.checkForUpdates?.()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4A843]/40 bg-[#D4A843]/15 px-3 py-2 text-xs font-semibold text-[#F5C542] hover:bg-[#D4A843]/25"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Buscar actualización
+                  </button>
+                )}
+                {nativeBridge.signOut && (
+                  <button
+                    type="button"
+                    onClick={() => nativeBridge.signOut?.()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/35 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/20"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Cerrar sesión Google
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4">

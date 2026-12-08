@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TruKings" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/gold_accent</item>
+        <item name="colorOnPrimary">@color/felt_bg</item>
+        <item name="android:windowBackground">@color/felt_bg</item>
+        <item name="android:statusBarColor">@color/felt_bg</item>
+        <item name="android:navigationBarColor">@color/felt_bg</item>
+    </style>
+</resources>

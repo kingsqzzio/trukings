@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
@@ -25,6 +26,182 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
 const BASE_PATH = '/trukings';
+const SESSION_COOKIE_NAME = 'trukings_session';
+const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60; // 12 hours
+const SESSION_HMAC_KEY =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ? process.env.SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex');
+
+interface CachedGoogleUser {
+  user: KingsUser;
+  expMs: number;
+}
+
+const googleTokenCache = new Map<string, CachedGoogleUser>();
+
+function signSessionToken(user: KingsUser): string {
+  const payload = {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    exp: Date.now() + SESSION_MAX_AGE_SECONDS * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_HMAC_KEY).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(token: string): KingsUser | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [encoded, sig] = parts;
+    if (!encoded || !sig) return null;
+
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_HMAC_KEY)
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return null;
+    }
+
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      id?: string;
+      email?: string;
+      name?: string;
+      role?: string;
+      exp?: number;
+    };
+    if (!parsed?.id || !parsed?.email || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      email: parsed.email,
+      name: parsed.name || parsed.email.split('@')[0] || 'Jugador',
+      role: parsed.role || 'member',
+      isPremium: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(req: http.IncomingMessage): Record<string, string> {
+  const raw = req.headers.cookie;
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'string') return out;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function buildSessionCookieHeader(req: http.IncomingMessage, token: string, maxAgeSeconds: number): string {
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const isHttps =
+    (typeof forwardedProto === 'string' && forwardedProto.split(',')[0].trim() === 'https') ||
+    Boolean((req.socket as { encrypted?: boolean })?.encrypted);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+    'HttpOnly',
+  ];
+  if (isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+async function verifyGoogleIdToken(idToken: string): Promise<KingsUser | null> {
+  const trimmed = idToken.trim();
+  if (!trimmed || trimmed.length > 4096) return null;
+
+  const cached = googleTokenCache.get(trimmed);
+  if (cached && cached.expMs > Date.now()) {
+    return cached.user;
+  }
+  if (cached) {
+    googleTokenCache.delete(trimmed);
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const resp = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(trimmed)}`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+
+    const payload = (await resp.json()) as {
+      sub?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      aud?: string;
+      iss?: string;
+      exp?: string | number;
+    };
+
+    const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
+    const issValid =
+      !payload.iss ||
+      payload.iss === 'accounts.google.com' ||
+      payload.iss === 'https://accounts.google.com';
+    const expSec = Number(payload.exp || 0);
+    const expMs = Number.isFinite(expSec) && expSec > 0 ? expSec * 1000 : 0;
+
+    const expectedClientId = (process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
+    const audValid = !expectedClientId || payload.aud === expectedClientId;
+
+    if (
+      !payload.sub ||
+      !payload.email ||
+      !emailVerified ||
+      !issValid ||
+      !audValid ||
+      expMs <= Date.now()
+    ) {
+      return null;
+    }
+
+    const user: KingsUser = {
+      id: `google_${payload.sub}`,
+      email: payload.email.trim().toLowerCase(),
+      name: (payload.name || payload.email.split('@')[0] || 'Jugador Google').trim().slice(0, 32),
+      role: 'member',
+      isPremium: true,
+    };
+
+    googleTokenCache.set(trimmed, {
+      user,
+      expMs: Math.min(expMs, Date.now() + 5 * 60_000),
+    });
+    return user;
+  } catch {
+    return null;
+  }
+}
 
 function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, queryUserName?: string): KingsUser {
   const headerId = req.headers['x-kings-user-id'];
@@ -47,6 +224,15 @@ function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, query
     };
   }
 
+  // Signed stateless cookie session (e.g., Android APK Google Sign-In)
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE_NAME]) {
+    const cookieUser = verifySessionToken(cookies[SESSION_COOKIE_NAME]);
+    if (cookieUser) {
+      return cookieUser;
+    }
+  }
+
   // Fallback for local / preview environments without Kings Hub proxy headers
   const clientId =
     (typeof req.headers['x-client-id'] === 'string' && req.headers['x-client-id'].trim()) ||
@@ -66,6 +252,18 @@ function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, query
   };
 }
 
+async function resolveRequestUser(req: http.IncomingMessage): Promise<KingsUser> {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const googleUser = await verifyGoogleIdToken(token);
+      if (googleUser) return googleUser;
+    }
+  }
+  return extractKingsUser(req);
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -73,35 +271,68 @@ async function startServer() {
 
   const apiRouter = express.Router();
 
-  // Kings Hub compatible auth verification fallback
-  apiRouter.get('/auth/verify', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  // Kings Hub / Google APK session verification
+  apiRouter.get('/auth/verify', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     res.json({
       authenticated: true,
       user,
     });
   });
 
-  apiRouter.get('/me', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  // Google Sign-In exchange for Android APK (verifies ID Token with Google & issues signed HttpOnly session cookie)
+  apiRouter.post('/auth/google', async (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization;
+    const rawBearer =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+    if (!rawBearer) {
+      res.status(401).json({ authenticated: false, error: 'Falta Bearer token de Google' });
+      return;
+    }
+
+    const user = await verifyGoogleIdToken(rawBearer);
+    if (!user) {
+      res.status(401).json({ authenticated: false, error: 'Token de Google inválido o expirado' });
+      return;
+    }
+
+    const sessionToken = signSessionToken(user);
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(req, sessionToken, SESSION_MAX_AGE_SECONDS));
+    const profile = getPartnerProfile(user.id, user.email);
+    res.json({
+      authenticated: true,
+      user,
+      profile,
+    });
+  });
+
+  apiRouter.post('/auth/logout', (req: Request, res: Response) => {
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(req, '', 0));
+    res.json({ ok: true });
+  });
+
+  apiRouter.get('/me', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const profile = getPartnerProfile(user.id, user.email);
     res.json({ user, profile });
   });
 
-  apiRouter.get('/profile', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.get('/profile', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const profile = getPartnerProfile(user.id, user.email);
     res.json({ profile });
   });
 
-  apiRouter.post('/profile/reset', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.post('/profile/reset', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const profile = resetPartnerProfile(user.id, user.email);
     res.json({ profile });
   });
 
-  apiRouter.get('/my-active-room', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.get('/my-active-room', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const active = findActiveRoomForUser(user.id);
     res.json({
       hasActiveRoom: Boolean(active),
@@ -109,14 +340,14 @@ async function startServer() {
     });
   });
 
-  apiRouter.get('/rooms', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.get('/rooms', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     res.json({ rooms: listOpenRooms(user.id) });
   });
 
 
-  apiRouter.post('/rooms', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.post('/rooms', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const body = req.body as {
       mode?: GameMode;
       fillWithBots?: boolean;
@@ -130,8 +361,8 @@ async function startServer() {
     res.status(201).json({ state });
   });
 
-  apiRouter.get('/rooms/:roomId', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.get('/rooms/:roomId', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const room = findRoomByCodeOrId(String(req.params.roomId || ''));
     if (!room) {
       res.status(404).json({ error: 'Sala no encontrada' });
@@ -140,8 +371,8 @@ async function startServer() {
     res.json({ state: sanitizeStateForUser(room.state, user.id) });
   });
 
-  apiRouter.post('/rooms/:roomId/leave', (req: Request, res: Response) => {
-    const user = extractKingsUser(req);
+  apiRouter.post('/rooms/:roomId/leave', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
     const result = leaveRoom(String(req.params.roomId || ''), user);
     res.json({ ok: true, expired: result.expired });
   });

@@ -6,9 +6,35 @@ import type {
   TrucoGameState,
 } from '../shared/trucoTypes';
 
+declare global {
+  interface Window {
+    TruKingsAndroidAuthToken?: string;
+    TruKingsNative?: {
+      getGoogleIdToken?: () => string | null;
+      signOut?: () => void;
+      checkForUpdates?: () => void;
+      getAppVersion?: () => string;
+    };
+  }
+}
+
 export const BASE_PATH = '/trukings';
 
 let verifiedSessionUser: KingsUser | null = null;
+
+function getNativeGoogleIdToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const bridged = window.TruKingsNative?.getGoogleIdToken?.();
+    if (bridged && bridged.trim().length > 0) return bridged.trim();
+  } catch {
+    // Ignore bridge unavailability in web browsers
+  }
+  if (window.TruKingsAndroidAuthToken && window.TruKingsAndroidAuthToken.trim().length > 0) {
+    return window.TruKingsAndroidAuthToken.trim();
+  }
+  return null;
+}
 
 export function getOrCreateClientIdentity(): { clientId: string; clientName: string } {
   if (verifiedSessionUser) {
@@ -59,11 +85,16 @@ export function clearActiveRoomCode() {
 
 function authHeaders(): Record<string, string> {
   const { clientId, clientName } = getOrCreateClientIdentity();
-  return {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-client-id': clientId,
     'x-client-name': clientName,
   };
+  const nativeToken = getNativeGoogleIdToken();
+  if (nativeToken) {
+    headers.Authorization = `Bearer ${nativeToken}`;
+  }
+  return headers;
 }
 
 export interface ActiveRoomInfo {
@@ -96,13 +127,46 @@ export async function fetchMyActiveRoom(): Promise<ActiveRoomInfo | null> {
 
 
 /**
- * Verifies authentication via Kings Hub's global /api/auth/verify (credentials: 'include'),
- * falling back seamlessly to /trukings/api/me when running in standalone preview.
+ * Verifies authentication via Android Google ID Token exchange (if running inside APK),
+ * Kings Hub's global /api/auth/verify (credentials: 'include'), or /trukings/api/me fallback.
  */
 export async function verifySession(): Promise<{
   user: KingsUser;
   profile: PartnerProfile;
 }> {
+  const nativeToken = getNativeGoogleIdToken();
+  if (nativeToken) {
+    try {
+      const gRes = await fetch(`${BASE_PATH}/api/auth/google`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${nativeToken}`,
+        },
+      });
+      if (gRes.ok) {
+        const gData = (await gRes.json()) as {
+          authenticated?: boolean;
+          user?: KingsUser;
+          profile?: PartnerProfile;
+        };
+        if (gData.user && gData.profile) {
+          verifiedSessionUser = {
+            ...gData.user,
+            isPremium: true,
+          };
+          return {
+            user: verifiedSessionUser,
+            profile: gData.profile,
+          };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
   let verifiedUser: KingsUser | null = null;
   try {
     const res = await fetch('/api/auth/verify', {
@@ -131,6 +195,9 @@ export async function verifySession(): Promise<{
     headers: authHeaders(),
   });
   const meData = (await meRes.json()) as { user: KingsUser; profile: PartnerProfile };
+  if (!verifiedUser && meData?.user) {
+    verifiedSessionUser = meData.user;
+  }
 
   return {
     user: verifiedUser || meData.user,

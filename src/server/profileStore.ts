@@ -59,12 +59,53 @@ export function createDefaultProfile(userId: string, userEmail: string): Partner
   };
 }
 
+function isRealEmail(email: string): boolean {
+  const normalized = (email || '').trim().toLowerCase();
+  return (
+    normalized.includes('@') &&
+    !normalized.endsWith('@local.preview') &&
+    !normalized.endsWith('@kings.qzz.io')
+  );
+}
+
+function findByEmail(email: string): PartnerProfile | undefined {
+  if (!isRealEmail(email)) return undefined;
+  const target = email.trim().toLowerCase();
+  for (const profile of memoryStore.values()) {
+    if ((profile.userEmail || '').trim().toLowerCase() === target) {
+      return profile;
+    }
+  }
+  return undefined;
+}
+
 export function getPartnerProfile(userId: string, userEmail: string): PartnerProfile {
   ensureLoaded();
   const existing = memoryStore.get(userId);
   if (existing) {
+    if (isRealEmail(userEmail) && existing.userEmail !== userEmail) {
+      const updated = { ...existing, userEmail, updated_at: Date.now() };
+      memoryStore.set(userId, updated);
+      persistAll();
+      return updated;
+    }
     return existing;
   }
+
+  // Recover existing profile by verified email (e.g., logging in from Android APK via Google Sign-In)
+  const matchedByEmail = findByEmail(userEmail);
+  if (matchedByEmail) {
+    const recovered: PartnerProfile = {
+      ...matchedByEmail,
+      userId,
+      userEmail: userEmail || matchedByEmail.userEmail,
+      updated_at: Date.now(),
+    };
+    memoryStore.set(userId, recovered);
+    persistAll();
+    return recovered;
+  }
+
   const fresh = createDefaultProfile(userId, userEmail);
   memoryStore.set(userId, fresh);
   persistAll();
@@ -75,6 +116,14 @@ export function savePartnerProfile(profile: PartnerProfile): PartnerProfile {
   ensureLoaded();
   const updated = { ...profile, updated_at: Date.now() };
   memoryStore.set(profile.userId, updated);
+  if (isRealEmail(updated.userEmail)) {
+    const target = updated.userEmail.trim().toLowerCase();
+    for (const [key, entry] of memoryStore.entries()) {
+      if (key !== profile.userId && (entry.userEmail || '').trim().toLowerCase() === target) {
+        memoryStore.set(key, { ...updated, userId: key });
+      }
+    }
+  }
   persistAll();
   return updated;
 }
@@ -83,6 +132,14 @@ export function resetPartnerProfile(userId: string, userEmail: string): PartnerP
   ensureLoaded();
   const fresh = createDefaultProfile(userId, userEmail);
   memoryStore.set(userId, fresh);
+  if (isRealEmail(userEmail)) {
+    const target = userEmail.trim().toLowerCase();
+    for (const [key, entry] of memoryStore.entries()) {
+      if (key !== userId && (entry.userEmail || '').trim().toLowerCase() === target) {
+        memoryStore.set(key, { ...fresh, userId: key });
+      }
+    }
+  }
   persistAll();
   return fresh;
 }
