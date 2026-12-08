@@ -31,21 +31,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Cache debug keystore for consistent APK upgrades
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-${{ github.repository }}
-
-      - name: Ensure debug keystore exists
+      - name: Set up Android SDK packages (without deprecated tools)
         run: |
-          if [ ! -f ~/.android/debug.keystore ]; then
-            mkdir -p ~/.android
-            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            exit 1
           fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -61,6 +56,20 @@ jobs:
           TRUKINGS_WEB_URL: ${{ vars.TRUKINGS_WEB_URL }}
         run: gradle assembleRelease --no-daemon
 
+      - name: Verify APK signing fingerprint
+        id: fingerprint
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "APK not found at $APK_PATH"
+            exit 1
+          fi
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
+          SHA256=$("$APKSIGNER" verify --print-certs "$APK_PATH" | awk -F': ' '/SHA-256 digest/{print $2; exit}')
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+
       - name: Attach APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,13 +78,10 @@ jobs:
           VER_NAME="${{ steps.version.outputs.name }}"
           VER_CODE="${{ steps.version.outputs.code }}"
           TAG="v${VER_NAME}"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "APK not found at $APK_PATH"
-            exit 1
-          fi
+          NOTES=$(printf 'versionName: %s | versionCode: %s\nSHA-256: %s' "$VER_NAME" "$VER_CODE" "${{ steps.fingerprint.outputs.sha256 }}")
           gh release create "$TAG" "$APK_PATH#trukings-${TAG}.apk" \
             --title "TruKings ${TAG}" \
-            --notes "versionName: ${VER_NAME} | versionCode: ${VER_CODE}"
+            --notes "$NOTES"
 
   sync-kings-hub:
     needs: build-and-release-apk

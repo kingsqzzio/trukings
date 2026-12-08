@@ -47,11 +47,21 @@ android {
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${escapeBuildConfig(googleWebClientId)}\"")
     }
 
+    signingConfigs {
+        create("trukingsRelease") {
+            storeFile = file("trukings-signing.p12")
+            storeType = "PKCS12"
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASS") ?: "android"
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("ANDROID_KEY_PASS") ?: "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("trukingsRelease")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -59,6 +69,7 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("trukingsRelease")
         }
     }
 

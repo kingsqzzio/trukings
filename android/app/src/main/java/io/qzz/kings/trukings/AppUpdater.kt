@@ -5,7 +5,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
@@ -19,6 +23,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 object AppUpdater {
     private const val APK_FILE_NAME = "trukings-latest.apk"
@@ -161,6 +166,18 @@ object AppUpdater {
             return
         }
 
+        if (!verifyApkMatchesInstalledApp(activity, apkFile)) {
+            apkFile.delete()
+            AlertDialog.Builder(activity)
+                .setTitle("Actualización rechazada")
+                .setMessage(
+                    "El APK descargado no coincide con el paquete o la firma de seguridad de TruKings."
+                )
+                .setPositiveButton("Entendido", null)
+                .show()
+            return
+        }
+
         if (!activity.packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(activity)
                 .setTitle("Permiso necesario")
@@ -188,5 +205,69 @@ object AppUpdater {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         activity.startActivity(installIntent)
+    }
+
+    private fun verifyApkMatchesInstalledApp(context: Context, apkFile: File): Boolean {
+        val pm = context.packageManager
+        val installedSha256 = getInstalledSigningSha256(pm, context.packageName) ?: return false
+        val archiveInfo = getArchivePackageInfo(pm, apkFile.absolutePath) ?: return false
+
+        if (archiveInfo.packageName != context.packageName) return false
+
+        val downloadedVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            archiveInfo.versionCode.toLong()
+        }
+        if (downloadedVersionCode <= BuildConfig.VERSION_CODE.toLong()) return false
+
+        val downloadedSha256 = extractFirstSignatureSha256(archiveInfo) ?: return false
+        return downloadedSha256.equals(installedSha256, ignoreCase = true)
+    }
+
+    private fun getInstalledSigningSha256(pm: PackageManager, packageName: String): String? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+            extractFirstSignatureSha256(info)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pInfo = pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+                if (pInfo?.signingInfo != null) {
+                    pInfo
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractFirstSignatureSha256(info: PackageInfo): String? {
+        @Suppress("DEPRECATION")
+        val signatures: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners ?: info.signatures
+        } else {
+            info.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+        return digest.joinToString(":") { "%02X".format(it) }
     }
 }
