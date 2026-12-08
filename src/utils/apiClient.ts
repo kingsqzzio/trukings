@@ -8,7 +8,15 @@ import type {
 
 export const BASE_PATH = '/trukings';
 
+let verifiedSessionUser: KingsUser | null = null;
+
 export function getOrCreateClientIdentity(): { clientId: string; clientName: string } {
+  if (verifiedSessionUser) {
+    return {
+      clientId: verifiedSessionUser.id,
+      clientName: verifiedSessionUser.name || 'Jugador',
+    };
+  }
   if (typeof window === 'undefined') {
     return { clientId: 'preview_player_1', clientName: 'Jugador Local' };
   }
@@ -110,6 +118,7 @@ export async function verifySession(): Promise<{
           name: data.user.name || data.user.email?.split('@')[0] || 'Jugador',
           isPremium: true, // All active Kings Hub users are premium
         };
+        verifiedSessionUser = verifiedUser;
       }
     }
   } catch {

@@ -150,6 +150,10 @@ async function startServer() {
   app.use(`${BASE_PATH}/api`, apiRouter);
   app.use('/api', apiRouter);
 
+  app.get('/health', (_req: Request, res: Response) => {
+    res.status(200).json({ ok: true, slug: 'trukings' });
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 

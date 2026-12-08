@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+  workflow_dispatch:
 
 jobs:
   sync-kings-hub:
@@ -12,6 +13,7 @@ jobs:
     steps:
       - name: Notify Kings Hub to sync repository
         run: |
-          curl -fsS -X POST "https://kings.qzz.io/api/github/sync-repo" \
+          curl -fSL -w "\nHTTP %{http_code}\n" --max-time 30 --retry 2 \
+            -X POST "https://kings.qzz.io/api/github/sync-repo" \
             -H "Content-Type: application/json" \
             -d "{\"repo\": \"${{ github.repository }}\"}"
