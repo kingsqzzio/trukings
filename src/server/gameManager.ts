@@ -49,6 +49,7 @@ interface InternalRoom {
   clients: Map<string, Set<WebSocket>>;
   botTimer: NodeJS.Timeout | null;
   peekTimer: NodeJS.Timeout | null;
+  matchEndCleanupTimer: NodeJS.Timeout | null;
   queryWaitUntil: number;
   lastCantoAt: number;
 }
@@ -193,6 +194,7 @@ export function createRoom(
     clients: new Map(),
     botTimer: null,
     peekTimer: null,
+    matchEndCleanupTimer: null,
     queryWaitUntil: 0,
     lastCantoAt: 0,
   };
@@ -298,9 +300,41 @@ export function findRoomByCodeOrId(codeOrId: string): InternalRoom | undefined {
 }
 
 
+export function expireRoom(
+  room: InternalRoom,
+  reason: string,
+  excludeUserId?: string
+) {
+  if (!rooms.has(room.state.roomId)) return;
+  clearRoomTimers(room);
+
+  const payload = JSON.stringify({ type: 'room_expired', reason });
+  for (const [userId, sockets] of room.clients.entries()) {
+    for (const ws of sockets) {
+      if (userId !== excludeUserId && ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
+      try {
+        ws.close();
+      } catch {
+        // Ignore socket close error
+      }
+    }
+  }
+  room.clients.clear();
+  rooms.delete(room.state.roomId);
+  broadcastLobbyRooms();
+}
+
 export function attachSocket(roomId: string, user: KingsUser, ws: WebSocket): InternalRoom | null {
   const room = findRoomByCodeOrId(roomId);
   if (!room) return null;
+
+  const existingSeat = room.state.seats.find((s) => s.id === user.id);
+  // Once match is finished, do not allow external players to join an expired/ended table
+  if (room.state.phase === 'MATCH_END' && !existingSeat) {
+    return null;
+  }
 
   if (!room.clients.has(user.id)) {
     room.clients.set(user.id, new Set());
@@ -308,7 +342,6 @@ export function attachSocket(roomId: string, user: KingsUser, ws: WebSocket): In
   room.clients.get(user.id)!.add(ws);
 
   // Mark connected if already seated (unseated guests choose their team via join_team in UI)
-  const existingSeat = room.state.seats.find((s) => s.id === user.id);
   if (existingSeat) {
     existingSeat.connected = true;
     if (user.name && existingSeat.name !== user.name) {
@@ -333,10 +366,102 @@ export function detachSocket(roomId: string, userId: string, ws: WebSocket) {
       if (seat && !seat.isBot) {
         seat.connected = false;
       }
+
+      // Refresh/network drop NEVER expires an active or waiting room;
+      // only expire if the game has already finished (MATCH_END) and no humans remain connected.
+      if (room.state.phase === 'MATCH_END' && room.clients.size === 0) {
+        expireRoom(room, 'Partida finalizada');
+        return;
+      }
+
       broadcastRoom(room);
       broadcastLobbyRooms();
     }
   }
+}
+
+export function leaveRoom(
+  roomId: string,
+  user: KingsUser
+): { expired: boolean; error?: string } {
+  const room = findRoomByCodeOrId(roomId);
+  if (!room) return { expired: true };
+
+  const { state } = room;
+  const seat = state.seats.find((s) => s.id === user.id);
+
+  // Unseated visitor leaving does not expire other players' table
+  if (!seat) {
+    const sockets = room.clients.get(user.id);
+    if (sockets) {
+      for (const ws of sockets) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+      }
+      room.clients.delete(user.id);
+    }
+    return { expired: false };
+  }
+
+  // If game already finished (MATCH_END), clean up when players leave
+  if (state.phase === 'MATCH_END') {
+    const sockets = room.clients.get(user.id);
+    if (sockets) {
+      for (const ws of sockets) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+      }
+      room.clients.delete(user.id);
+    }
+    seat.connected = false;
+    if (room.clients.size === 0) {
+      expireRoom(room, 'Partida finalizada', user.id);
+      return { expired: true };
+    }
+    return { expired: false };
+  }
+
+  // In waiting room (LOBBY): host leaving or no humans left expires the room; guest leaving frees seat
+  if (state.phase === 'LOBBY') {
+    const otherHumans = state.seats.some(
+      (s) => s.seat !== seat.seat && !s.isBot && s.id !== ''
+    );
+    if (user.id === state.hostUserId || !otherHumans) {
+      expireRoom(room, `${seat.name} cerró la mesa`, user.id);
+      return { expired: true };
+    }
+
+    const sockets = room.clients.get(user.id);
+    if (sockets) {
+      for (const ws of sockets) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore
+        }
+      }
+      room.clients.delete(user.id);
+    }
+    seat.id = '';
+    seat.name = `Asiento ${seat.seat + 1} (Libre)`;
+    seat.isBot = false;
+    seat.botPersonalityId = undefined;
+    seat.botArchetype = undefined;
+    seat.connected = false;
+    broadcastRoom(room);
+    broadcastLobbyRooms();
+    return { expired: false };
+  }
+
+  // Active match (DEALING_PEEK / PLAYING / HAND_END): a seated player withdrew -> table expires!
+  expireRoom(room, `${seat.name} se retiró de la partida`, user.id);
+  return { expired: true };
 }
 
 function addLog(room: InternalRoom, text: string, team?: TeamId) {
@@ -402,6 +527,13 @@ function finishMatch(room: InternalRoom, winnerTeam: TeamId) {
       savePartnerProfile(profile);
     }
   }
+
+  // Expire finished table automatically after players view the summary (canceled if rematch is started)
+  room.matchEndCleanupTimer = setTimeout(() => {
+    if (room.state.phase === 'MATCH_END') {
+      expireRoom(room, 'Partida finalizada');
+    }
+  }, 120_000);
 }
 
 function clearRoomTimers(room: InternalRoom) {
@@ -412,6 +544,10 @@ function clearRoomTimers(room: InternalRoom) {
   if (room.peekTimer) {
     clearTimeout(room.peekTimer);
     room.peekTimer = null;
+  }
+  if (room.matchEndCleanupTimer) {
+    clearTimeout(room.matchEndCleanupTimer);
+    room.matchEndCleanupTimer = null;
   }
 }
 
@@ -1055,6 +1191,11 @@ export function handleUserAction(
   const room = findRoomByCodeOrId(roomId);
   if (!room) return { ok: false, error: 'Sala no encontrada' };
 
+  if (action.type === 'leave_room') {
+    leaveRoom(room.state.roomId, user);
+    return { ok: true };
+  }
+
   if (action.type === 'start_match') {
     if (room.state.hostUserId !== user.id) {
       return { ok: false, error: 'Solo el anfitrión puede iniciar' };
@@ -1091,9 +1232,16 @@ export function handleUserAction(
         return { ok: false, error: 'Hay un jugador humano en este asiento' };
       }
       const usedIds = room.state.seats
+        .filter((s) => s.seat !== action.seat)
         .map((s) => s.botPersonalityId)
         .filter((v): v is string => Boolean(v));
-      const [persona] = pickUniqueBotPersonalities(1, usedIds);
+      const requested = action.personalityId
+        ? pickUniqueBotPersonalities(20).find((p) => p.id === action.personalityId)
+        : undefined;
+      if (requested && usedIds.includes(requested.id)) {
+        return { ok: false, error: `${requested.name} ya está en otro asiento de la mesa` };
+      }
+      const persona = requested ?? pickUniqueBotPersonalities(1, usedIds)[0];
       target.id = `bot_${action.seat}_${makeId('b')}`;
       target.name = persona.name;
       target.isBot = true;

@@ -31,6 +31,8 @@ import type {
   TrucoGameState,
 } from '../shared/trucoTypes';
 
+import { BotAvatar } from './BotAvatar';
+import { BotPickerModal } from './BotPickerModal';
 import { MalasBuenasScoreboard } from './MalasBuenasScoreboard';
 import { SpanishCard } from './SpanishCard';
 
@@ -112,6 +114,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [showLog, setShowLog] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [partnerMenuOpen, setPartnerMenuOpen] = useState(false);
+  const [botPickerSeat, setBotPickerSeat] = useState<number | null>(null);
 
   const [horizontalMode, setHorizontalMode] = useState<boolean>(() => {
     try {
@@ -324,7 +327,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               }`}
             >
               {s.isBot ? (
-                <Bot className="h-3.5 w-3.5 shrink-0" />
+                <BotAvatar personalityId={s.botPersonalityId} size="xs" />
               ) : (
                 <User className="h-3.5 w-3.5 shrink-0" />
               )}
@@ -344,7 +347,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     : 'border-white/15 bg-[#0D2318]/90 text-[#E3ECE7]'
               }`}
             >
-              {s.isBot && <Bot className="h-3 w-3 shrink-0 opacity-80" />}
+              {s.isBot && <BotAvatar personalityId={s.botPersonalityId} size="xs" />}
               <span className="max-w-[74px] sm:max-w-[100px] truncate font-semibold">
                 {s.name || 'Libre'}
               </span>
@@ -1510,22 +1513,30 @@ export const GameTable: React.FC<GameTableProps> = ({
                                 : 'border-white/10 bg-[#0A1E15]'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div className="text-[11px] text-[#9FB2A7]">
-                                Asiento {s.seat + 1}
-                                {isMe && (
-                                  <span className="ml-1.5 font-semibold text-[#F5C542]">(Tú)</span>
-                                )}
-                              </div>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-sm font-semibold text-[#F7F4EC] truncate">
-                                {s.isBot && <Bot className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />}
-                                <span className="truncate">{s.id ? s.name : 'Asiento Libre'}</span>
-                              </div>
-                              {s.isBot && s.botArchetype && (
-                                <div className="text-[10px] text-[#7DD3FC]">
-                                  Bot · {s.botArchetype}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {s.isBot ? (
+                                <BotAvatar personalityId={s.botPersonalityId} size="md" />
+                              ) : (
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#123022] text-[#CBD8D1]">
+                                  <User className="h-4 w-4" />
                                 </div>
                               )}
+                              <div className="min-w-0">
+                                <div className="text-[11px] text-[#9FB2A7]">
+                                  Asiento {s.seat + 1}
+                                  {isMe && (
+                                    <span className="ml-1.5 font-semibold text-[#F5C542]">(Tú)</span>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 text-sm font-semibold text-[#F7F4EC] truncate">
+                                  {s.id ? s.name : 'Asiento Libre'}
+                                </div>
+                                {s.isBot && s.botArchetype && (
+                                  <div className="text-[10px] text-[#7DD3FC]">
+                                    {s.botArchetype}
+                                  </div>
+                                )}
+                              </div>
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -1549,33 +1560,37 @@ export const GameTable: React.FC<GameTableProps> = ({
                                 (!s.id ? (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      onSendAction({
-                                        type: 'configure_seat',
-                                        seat: s.seat,
-                                        action: 'add_bot',
-                                      })
-                                    }
+                                    onClick={() => setBotPickerSeat(s.seat)}
                                     className="inline-flex items-center gap-1 rounded-lg bg-[#1A4732] px-2.5 py-1.5 text-[11px] font-semibold text-[#F7F4EC] hover:bg-[#225B40]"
                                   >
                                     <Plus className="h-3 w-3" />
-                                    Bot
+                                    Elegir Bot
                                   </button>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onSendAction({
-                                        type: 'configure_seat',
-                                        seat: s.seat,
-                                        action: 'clear_seat',
-                                      })
-                                    }
-                                    title="Quitar bot"
-                                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1.5 text-[11px] text-[#CBD8D1] hover:bg-white/10"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setBotPickerSeat(s.seat)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#1A4732] px-2.5 py-1.5 text-[11px] font-semibold text-[#F7F4EC] hover:bg-[#225B40]"
+                                    >
+                                      <Bot className="h-3 w-3" />
+                                      Cambiar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onSendAction({
+                                          type: 'configure_seat',
+                                          seat: s.seat,
+                                          action: 'clear_seat',
+                                        })
+                                      }
+                                      title="Quitar bot"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1.5 text-[11px] text-[#CBD8D1] hover:bg-white/10"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </>
                                 ))}
                             </div>
                           </div>
@@ -1587,8 +1602,17 @@ export const GameTable: React.FC<GameTableProps> = ({
               })}
             </div>
 
-            {state.hostUserId === user.id && (
-              <div className="flex justify-end pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={onLeaveTable}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-[#0A1E14] px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#E3ECE7] hover:bg-white/10"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Menú Principal</span>
+              </button>
+
+              {state.hostUserId === user.id && (
                 <button
                   type="button"
                   disabled={state.seats.some((s) => !s.id)}
@@ -1599,8 +1623,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'Llena los asientos libres para iniciar'
                     : 'Repartir Primera Mano'}
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </main>
       ) : (
@@ -2081,13 +2105,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                         {teamSeats.map((s) => (
                           <div key={s.seat} className="flex items-center gap-1.5 truncate">
                             {s.isBot ? (
-                              <Bot className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                              <BotAvatar personalityId={s.botPersonalityId} size="xs" />
                             ) : (
                               <User className="h-3 w-3 shrink-0 text-[#F5C542]" />
                             )}
                             <span className="truncate">
                               {s.id ? s.name : 'Libre'}
-                              {s.isBot ? ' (Bot)' : ''}
                             </span>
                           </div>
                         ))}
@@ -2126,6 +2149,38 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* BOT FACE PICKER MODAL (LOBBY) */}
+      {state.phase === 'LOBBY' && botPickerSeat !== null && (
+        <BotPickerModal
+          open
+          seatLabel={`Asiento ${botPickerSeat + 1} · Equipo ${
+            state.seats[botPickerSeat]?.team === 0 ? 'A' : 'B'
+          }`}
+          currentBotId={state.seats[botPickerSeat]?.botPersonalityId}
+          usedBotIds={state.seats
+            .map((s) => s.botPersonalityId)
+            .filter((v): v is string => Boolean(v))}
+          onSelect={(personalityId) => {
+            onSendAction({
+              type: 'configure_seat',
+              seat: botPickerSeat,
+              action: 'add_bot',
+              personalityId,
+            });
+            setBotPickerSeat(null);
+          }}
+          onSelectRandom={() => {
+            onSendAction({
+              type: 'configure_seat',
+              seat: botPickerSeat,
+              action: 'add_bot',
+            });
+            setBotPickerSeat(null);
+          }}
+          onClose={() => setBotPickerSeat(null)}
+        />
       )}
     </div>
   );

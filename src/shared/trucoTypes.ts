@@ -252,9 +252,10 @@ export type PlayerAction =
   | { type: 'next_hand' }
   | { type: 'rematch' }
   | { type: 'finish_peek' }
-  | { type: 'configure_seat'; seat: number; action: 'add_bot' | 'clear_seat' }
+  | { type: 'configure_seat'; seat: number; action: 'add_bot' | 'clear_seat'; personalityId?: string }
   | { type: 'switch_mode'; mode: GameMode }
   | { type: 'join_team'; team: TeamId; seat?: number }
+  | { type: 'leave_room' }
   | { type: 'play_card'; cardId: string; faceDown?: boolean }
   | { type: 'call_envido'; amount: number; isFalta?: boolean }
   | { type: 'accept_envido' }

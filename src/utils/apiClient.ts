@@ -172,6 +172,19 @@ export async function createGameRoom(options: {
   return data.state;
 }
 
+export async function leaveGameRoom(roomId: string): Promise<void> {
+  try {
+    await fetch(`${BASE_PATH}/api/rooms/${encodeURIComponent(roomId)}/leave`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders(),
+      keepalive: true,
+    });
+  } catch {
+    // Ignore transient network errors during leave
+  }
+}
+
 export function buildRoomWebSocketUrl(roomIdOrCode: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const { clientId, clientName } = getOrCreateClientIdentity();

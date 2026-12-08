@@ -146,12 +146,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
 
               <h1 className="font-display text-4xl font-bold tracking-tight text-[#F7F4EC] sm:text-5xl text-balance">
-                Mesa oficial de Truco Venezolano online y contra IA adaptativa
+                Mesa oficial de Truco Venezolano
               </h1>
-
-              <p className="max-w-2xl text-base leading-relaxed text-[#CBD8D1]">
-                Juega duelos 1 vs 1 o mesas cruzadas 2 vs 2 con carta vista del compañero, Envido abierto personalizado, Flor a Ley, consultas en mesa y bots que aprenden tu estilo.
-              </p>
             </div>
 
             {/* Interactive Mode Selector */}

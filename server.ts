@@ -13,6 +13,7 @@ import {
   findActiveRoomForUser,
   findRoomByCodeOrId,
   handleUserAction,
+  leaveRoom,
   listOpenRooms,
   sanitizeStateForUser,
 } from './src/server/gameManager.ts';
@@ -137,6 +138,12 @@ async function startServer() {
       return;
     }
     res.json({ state: sanitizeStateForUser(room.state, user.id) });
+  });
+
+  apiRouter.post('/rooms/:roomId/leave', (req: Request, res: Response) => {
+    const user = extractKingsUser(req);
+    const result = leaveRoom(String(req.params.roomId || ''), user);
+    res.json({ ok: true, expired: result.expired });
   });
 
   // Mount API on both /trukings/api and /api for proxy and standalone compatibility

@@ -19,7 +19,7 @@ import {
   createGameRoom,
   fetchMyActiveRoom,
   fetchOpenRooms,
-  getActiveRoomCode,
+  leaveGameRoom,
   resetPartnerProfileApi,
   saveActiveRoomCode,
   verifySession,
@@ -87,6 +87,7 @@ export default function App() {
             state?: TrucoGameState;
             partnerProfile?: PartnerProfile;
             message?: string;
+            reason?: string;
           };
           if (msg.type === 'state_update' && msg.state) {
             const prev = prevStateRef.current;
@@ -131,9 +132,30 @@ export default function App() {
             if (msg.partnerProfile) {
               setProfile(msg.partnerProfile);
             }
+          } else if (msg.type === 'room_expired') {
+            closeSocket();
+            clearActiveRoomCode();
+            prevStateRef.current = null;
+            setGameState(null);
+            setActiveRoom(null);
+            if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+            loadRooms();
+            showError(msg.reason || 'La mesa finalizó.');
           } else if (msg.type === 'error' && msg.message) {
+            if (msg.message.includes('expirada') || msg.message.includes('no encontrada')) {
+              closeSocket();
+              clearActiveRoomCode();
+              prevStateRef.current = null;
+              setGameState(null);
+              setActiveRoom(null);
+              if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+                window.history.replaceState({}, '', window.location.pathname);
+              }
+              loadRooms();
+            }
             showError(msg.message);
-
           }
         } catch {
           // Ignore malformed frame
@@ -258,12 +280,18 @@ export default function App() {
     }
   };
 
-  const handleLeaveTable = () => {
+  const handleLeaveTable = async () => {
+    const leavingRoomId = gameState?.roomId;
     closeSocket();
+    clearActiveRoomCode();
     prevStateRef.current = null;
     setGameState(null);
+    setActiveRoom(null);
     if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
       window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (leavingRoomId) {
+      await leaveGameRoom(leavingRoomId);
     }
     loadRooms();
     fetchMyActiveRoom().then(setActiveRoom);
@@ -315,18 +343,25 @@ export default function App() {
           onOpenProfile={() => setProfileOpen(true)}
         />
       ) : (
-        <LobbyView
-          user={user}
-          profile={profile}
-          rooms={rooms}
-          activeRoom={activeRoom}
-          loadingRooms={loadingRooms}
-          onRefreshRooms={loadRooms}
-          onCreateRoom={handleCreateRoom}
-          onJoinRoom={handleJoinRoom}
-          onOpenRules={() => setRulesOpen(true)}
-          onOpenProfile={() => setProfileOpen(true)}
-        />
+        <>
+          {errorBanner && (
+            <div className="pointer-events-none fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-lg border border-amber-400/50 bg-amber-950/95 px-4 py-2 text-xs sm:text-sm font-semibold text-amber-100 shadow-xl">
+              {errorBanner}
+            </div>
+          )}
+          <LobbyView
+            user={user}
+            profile={profile}
+            rooms={rooms}
+            activeRoom={activeRoom}
+            loadingRooms={loadingRooms}
+            onRefreshRooms={loadRooms}
+            onCreateRoom={handleCreateRoom}
+            onJoinRoom={handleJoinRoom}
+            onOpenRules={() => setRulesOpen(true)}
+            onOpenProfile={() => setProfileOpen(true)}
+          />
+        </>
       )}
 
 
