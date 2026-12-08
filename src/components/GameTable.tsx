@@ -173,11 +173,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     });
   };
 
-  // Locate viewer's seat
-  const mySeatIdx = Math.max(
-    0,
-    state.seats.findIndex((s) => s.id === user.id)
-  );
+  // Locate viewer's seat (fall back to seat 0 visually only while unseated prompt overlays)
+  const rawSeatIdx = state.seats.findIndex((s) => s.id === user.id);
+  const isSeated = rawSeatIdx !== -1;
+  const mySeatIdx = isSeated ? rawSeatIdx : 0;
   const mySeat = state.seats[mySeatIdx];
   const myTeam = mySeat?.team ?? 0;
   const is2v2 = state.mode === '2v2';
@@ -213,7 +212,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [state.bubbles]);
 
   const copyRoomCode = () => {
-    const inviteUrl = `${window.location.origin}/trukings/?room=${state.roomCode}`;
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
     navigator.clipboard?.writeText(inviteUrl).catch(() => {});
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1800);
@@ -1416,97 +1415,176 @@ export const GameTable: React.FC<GameTableProps> = ({
 
       {/* LOBBY STAGING VIEW FOR MULTIPLAYER TABLES */}
       {state.phase === 'LOBBY' ? (
-        <main className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center overflow-y-auto px-3 py-4">
+        <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center overflow-y-auto px-3 py-4">
           <div className="rounded-2xl border border-[#D4A843]/30 bg-[#102C1E]/95 p-4 sm:p-6 shadow-2xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
               <div>
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-[#F5C542]">
-                  Sala de Espera · Código {state.roomCode}
+                  Sala de Espera · Mesa {state.roomCode}
                 </h1>
                 <p className="mt-1 text-xs sm:text-sm text-[#CBD8D1]">
-                  Comparte el código o rellena cualquier asiento libre con un Bot Adaptativo.
+                  {isSeated
+                    ? 'Elige equipo o asiento, comparte el enlace directo o completa con bots.'
+                    : 'Elige en qué equipo quieres jugar o entra directo en un asiento libre.'}
                 </p>
               </div>
-              {state.hostUserId === user.id && (
-                <div className="flex gap-1 rounded-lg bg-[#0A1E14] p-1">
-                  <button
-                    type="button"
-                    onClick={() => onSendAction({ type: 'switch_mode', mode: '1v1' })}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                      state.mode === '1v1'
-                        ? 'bg-[#D4A843] text-[#0B2419]'
-                        : 'text-[#CBD8D1]'
-                    }`}
-                  >
-                    1 vs 1
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSendAction({ type: 'switch_mode', mode: '2v2' })}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                      state.mode === '2v2'
-                        ? 'bg-[#D4A843] text-[#0B2419]'
-                        : 'text-[#CBD8D1]'
-                    }`}
-                  >
-                    2 vs 2
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={copyRoomCode}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4A843]/50 bg-[#1A4732] px-3 py-1.5 text-xs font-semibold text-[#FDE68A] hover:bg-[#225B40]"
+                >
+                  {copiedCode ? (
+                    <Check className="h-3.5 w-3.5 text-[#10B981]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedCode ? 'Enlace copiado' : 'Copiar enlace'}</span>
+                </button>
+                {state.hostUserId === user.id && (
+                  <div className="flex gap-1 rounded-lg bg-[#0A1E14] p-1">
+                    <button
+                      type="button"
+                      onClick={() => onSendAction({ type: 'switch_mode', mode: '1v1' })}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                        state.mode === '1v1'
+                          ? 'bg-[#D4A843] text-[#0B2419]'
+                          : 'text-[#CBD8D1]'
+                      }`}
+                    >
+                      1 vs 1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSendAction({ type: 'switch_mode', mode: '2v2' })}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                        state.mode === '2v2'
+                          ? 'bg-[#D4A843] text-[#0B2419]'
+                          : 'text-[#CBD8D1]'
+                      }`}
+                    >
+                      2 vs 2
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {state.seats.map((s) => (
-                <div
-                  key={s.seat}
-                  className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0B2217] p-3"
-                >
-                  <div>
-                    <div className="text-xs text-[#9FB2A7]">
-                      Asiento {s.seat + 1} · Equipo {s.team === 0 ? 'A' : 'B'}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([0, 1] as const).map((teamNum) => {
+                const teamSeats = state.seats.filter((s) => s.team === teamNum);
+                const isTeamA = teamNum === 0;
+                return (
+                  <div
+                    key={teamNum}
+                    className={`rounded-xl border p-3 space-y-2.5 ${
+                      isTeamA
+                        ? 'border-[#10B981]/35 bg-[#0B251A]'
+                        : 'border-[#F59E0B]/35 bg-[#1B1D10]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                      <span
+                        className={`text-xs sm:text-sm font-bold ${
+                          isTeamA ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                        }`}
+                      >
+                        {isTeamA ? 'Equipo A (Verde)' : 'Equipo B (Naranja)'}
+                      </span>
+                      <span className="text-[11px] text-[#9FB2A7]">
+                        {teamSeats.length} {teamSeats.length === 1 ? 'jugador' : 'jugadores'}
+                      </span>
                     </div>
-                    <div className="mt-0.5 text-sm font-semibold text-[#F7F4EC]">
-                      {s.id ? s.name : 'Asiento Libre'}
+
+                    <div className="space-y-2">
+                      {teamSeats.map((s) => {
+                        const isMe = s.id === user.id;
+                        const canTakeSeat = !isMe && (!s.id || s.isBot);
+                        const canManageBot = state.hostUserId === user.id && !isMe && (!s.id || s.isBot);
+                        return (
+                          <div
+                            key={s.seat}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5 ${
+                              isMe
+                                ? 'border-[#D4A843] bg-[#163826]'
+                                : 'border-white/10 bg-[#0A1E15]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-[#9FB2A7]">
+                                Asiento {s.seat + 1}
+                                {isMe && (
+                                  <span className="ml-1.5 font-semibold text-[#F5C542]">(Tú)</span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1.5 text-sm font-semibold text-[#F7F4EC] truncate">
+                                {s.isBot && <Bot className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />}
+                                <span className="truncate">{s.id ? s.name : 'Asiento Libre'}</span>
+                              </div>
+                              {s.isBot && s.botArchetype && (
+                                <div className="text-[10px] text-[#7DD3FC]">
+                                  Bot · {s.botArchetype}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {canTakeSeat && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSendAction({
+                                      type: 'join_team',
+                                      team: s.team,
+                                      seat: s.seat,
+                                    })
+                                  }
+                                  className="rounded-lg bg-[#D4A843] px-2.5 py-1.5 text-[11px] font-bold text-[#0B2419] hover:bg-[#E4B956]"
+                                >
+                                  {isSeated ? 'Cambiar aquí' : 'Unirme aquí'}
+                                </button>
+                              )}
+
+                              {canManageBot &&
+                                (!s.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onSendAction({
+                                        type: 'configure_seat',
+                                        seat: s.seat,
+                                        action: 'add_bot',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#1A4732] px-2.5 py-1.5 text-[11px] font-semibold text-[#F7F4EC] hover:bg-[#225B40]"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                    Bot
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onSendAction({
+                                        type: 'configure_seat',
+                                        seat: s.seat,
+                                        action: 'clear_seat',
+                                      })
+                                    }
+                                    title="Quitar bot"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1.5 text-[11px] text-[#CBD8D1] hover:bg-white/10"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-
-                  {state.hostUserId === user.id && s.seat !== 0 && (
-                    <div>
-                      {!s.id ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSendAction({
-                              type: 'configure_seat',
-                              seat: s.seat,
-                              action: 'add_bot',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#1A4732] px-3 py-1.5 text-xs font-semibold text-[#F7F4EC] hover:bg-[#225B40]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          Bot
-                        </button>
-                      ) : s.isBot ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSendAction({
-                              type: 'configure_seat',
-                              seat: s.seat,
-                              action: 'clear_seat',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-xs text-[#CBD8D1] hover:bg-white/10"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Quitar
-                        </button>
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {state.hostUserId === user.id && (
@@ -1950,6 +2028,100 @@ export const GameTable: React.FC<GameTableProps> = ({
                   : envidoSelectedAmt >= faltaPts
                     ? `Cantar ¡Falta Envido!`
                     : `Cantar ¡Envido ${envidoSelectedAmt}!`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ACTIVE MATCH TEAM PICKER MODAL WHEN ENTERING DIRECTLY BY INVITE LINK */}
+      {state.phase !== 'LOBBY' && !isSeated && (
+        <div
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-[#D4A843]/50 bg-[#102B1D] p-5 text-[#F7F4EC] shadow-2xl space-y-4">
+            <div className="border-b border-white/10 pb-3">
+              <h2 className="font-display text-lg sm:text-xl font-bold text-[#F5C542]">
+                Elige tu Equipo — Mesa {state.roomCode}
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-[#CBD8D1]">
+                Ingresaste directo a la mesa ({state.mode}). Selecciona en qué equipo quieres jugar:
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([0, 1] as const).map((teamNum) => {
+                const teamSeats = state.seats.filter((s) => s.team === teamNum);
+                const hasAvailableSlot = teamSeats.some((s) => !s.id || s.isBot);
+                const isTeamA = teamNum === 0;
+                return (
+                  <div
+                    key={teamNum}
+                    className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 ${
+                      isTeamA
+                        ? 'border-[#10B981]/45 bg-[#0B251A]'
+                        : 'border-[#F59E0B]/45 bg-[#1C1D0E]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`text-sm font-bold ${
+                            isTeamA ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                          }`}
+                        >
+                          {isTeamA ? 'Equipo A' : 'Equipo B'}
+                        </span>
+                        <span className="font-mono-tabular text-xs font-bold text-[#F5C542]">
+                          {state.scores[teamNum]}/24 pts
+                        </span>
+                      </div>
+                      <div className="space-y-1 text-xs text-[#D5E0D9]">
+                        {teamSeats.map((s) => (
+                          <div key={s.seat} className="flex items-center gap-1.5 truncate">
+                            {s.isBot ? (
+                              <Bot className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                            ) : (
+                              <User className="h-3 w-3 shrink-0 text-[#F5C542]" />
+                            )}
+                            <span className="truncate">
+                              {s.id ? s.name : 'Libre'}
+                              {s.isBot ? ' (Bot)' : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!hasAvailableSlot}
+                      onClick={() => onSendAction({ type: 'join_team', team: teamNum })}
+                      className={`w-full rounded-lg px-3 py-2 text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                        isTeamA
+                          ? 'bg-[#10B981] text-[#052318] hover:bg-[#34D399]'
+                          : 'bg-[#F59E0B] text-[#1F1204] hover:bg-[#FBBF24]'
+                      }`}
+                    >
+                      {hasAvailableSlot
+                        ? isTeamA
+                          ? 'Entrar al Equipo A'
+                          : 'Entrar al Equipo B'
+                        : 'Equipo Completo'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={onLeaveTable}
+                className="rounded-lg border border-white/20 px-3.5 py-2 text-xs font-semibold text-[#CBD8D1] hover:bg-white/10"
+              >
+                Volver al Lobby
               </button>
             </div>
           </div>

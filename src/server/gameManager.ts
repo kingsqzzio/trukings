@@ -38,6 +38,7 @@ import {
   type HandTelemetry,
   updateProfileFromHand,
 } from './botAI.ts';
+import { pickUniqueBotPersonalities } from './botPersonalities.ts';
 import { getPartnerProfile, savePartnerProfile } from './profileStore.ts';
 
 interface InternalRoom {
@@ -67,11 +68,10 @@ function makeRoomCode(): string {
   return code;
 }
 
-const BOT_NAMES = ['Catire IA', 'Chamo Bot', 'Guayoyo IA', 'Maracucho Bot'];
-
 function createInitialSeats(mode: GameMode, host: KingsUser, fillWithBots: boolean): PlayerSeat[] {
   const count = mode === '1v1' ? 2 : 4;
   const seats: PlayerSeat[] = [];
+  const botPicks = fillWithBots ? pickUniqueBotPersonalities(count - 1) : [];
 
   for (let i = 0; i < count; i++) {
     const team = getTeamForSeat(i);
@@ -94,12 +94,15 @@ function createInitialSeats(mode: GameMode, host: KingsUser, fillWithBots: boole
         folded: false,
       });
     } else if (fillWithBots) {
+      const persona = botPicks[i - 1];
       seats.push({
         seat: i,
         team,
         id: `bot_${i}_${makeId('b')}`,
-        name: BOT_NAMES[(i - 1) % BOT_NAMES.length],
+        name: persona.name,
         isBot: true,
+        botPersonalityId: persona.id,
+        botArchetype: persona.archetype,
         connected: true,
         hand: [],
         playedCards: [],
@@ -304,18 +307,12 @@ export function attachSocket(roomId: string, user: KingsUser, ws: WebSocket): In
   }
   room.clients.get(user.id)!.add(ws);
 
-  // Mark connected if seated
+  // Mark connected if already seated (unseated guests choose their team via join_team in UI)
   const existingSeat = room.state.seats.find((s) => s.id === user.id);
   if (existingSeat) {
     existingSeat.connected = true;
-  } else {
-    // Auto-seat into first empty seat if in lobby or open seat exists
-    const emptySeat = room.state.seats.find((s) => s.id === '');
-    if (emptySeat) {
-      emptySeat.id = user.id;
-      emptySeat.name = user.name;
-      emptySeat.isBot = false;
-      emptySeat.connected = true;
+    if (user.name && existingSeat.name !== user.name) {
+      existingSeat.name = user.name;
     }
   }
 
@@ -1087,20 +1084,113 @@ export function handleUserAction(
       return { ok: false, error: 'No permitido' };
     }
     const target = room.state.seats[action.seat];
-    if (!target || action.seat === 0) return { ok: false, error: 'Asiento inválido' };
+    if (!target) return { ok: false, error: 'Asiento inválido' };
 
     if (action.action === 'add_bot') {
+      if (target.id !== '' && !target.isBot) {
+        return { ok: false, error: 'Hay un jugador humano en este asiento' };
+      }
+      const usedIds = room.state.seats
+        .map((s) => s.botPersonalityId)
+        .filter((v): v is string => Boolean(v));
+      const [persona] = pickUniqueBotPersonalities(1, usedIds);
       target.id = `bot_${action.seat}_${makeId('b')}`;
-      target.name = BOT_NAMES[(action.seat - 1) % BOT_NAMES.length];
+      target.name = persona.name;
       target.isBot = true;
+      target.botPersonalityId = persona.id;
+      target.botArchetype = persona.archetype;
       target.connected = true;
     } else {
+      if (target.id !== '' && !target.isBot) {
+        return { ok: false, error: 'No puedes expulsar a otro jugador sentado' };
+      }
       target.id = '';
       target.name = `Asiento ${action.seat + 1} (Libre)`;
       target.isBot = false;
+      target.botPersonalityId = undefined;
+      target.botArchetype = undefined;
       target.connected = false;
     }
     broadcastRoom(room);
+    broadcastLobbyRooms();
+    return { ok: true };
+  }
+
+  if (action.type === 'join_team') {
+    const seats = room.state.seats;
+    const existingSeat = seats.find((s) => s.id === user.id);
+
+    if (room.state.phase === 'LOBBY') {
+      const target =
+        action.seat !== undefined
+          ? seats[action.seat]
+          : seats.find((s) => s.team === action.team && s.id === '') ||
+            seats.find((s) => s.team === action.team && s.isBot);
+
+      if (!target) {
+        return { ok: false, error: 'No hay puestos disponibles en ese equipo' };
+      }
+      if (target.id !== '' && !target.isBot && target.id !== user.id) {
+        return { ok: false, error: 'Ese asiento ya está ocupado por otro jugador' };
+      }
+      if (existingSeat && existingSeat.seat === target.seat) {
+        existingSeat.connected = true;
+        broadcastRoom(room);
+        return { ok: true };
+      }
+
+      if (existingSeat) {
+        existingSeat.id = '';
+        existingSeat.name = `Asiento ${existingSeat.seat + 1} (Libre)`;
+        existingSeat.isBot = false;
+        existingSeat.botPersonalityId = undefined;
+        existingSeat.botArchetype = undefined;
+        existingSeat.connected = false;
+      }
+
+      target.id = user.id;
+      target.name = user.name;
+      target.isBot = false;
+      target.botPersonalityId = undefined;
+      target.botArchetype = undefined;
+      target.connected = true;
+
+      broadcastRoom(room);
+      broadcastLobbyRooms();
+      return { ok: true };
+    }
+
+    // Active match: unseated invited player picks Equipo A or Equipo B (free seat or replaces a bot on that team)
+    if (existingSeat) {
+      return { ok: false, error: 'Ya tienes un puesto asignado en esta mesa' };
+    }
+    const target =
+      (action.seat !== undefined ? seats[action.seat] : undefined) ||
+      seats.find((s) => s.team === action.team && s.id === '') ||
+      seats.find((s) => s.team === action.team && s.isBot);
+
+    if (!target || (target.id !== '' && !target.isBot)) {
+      return { ok: false, error: 'Ese equipo ya está completo con jugadores humanos' };
+    }
+
+    const replacedName = target.isBot ? target.name : null;
+    target.id = user.id;
+    target.name = user.name;
+    target.isBot = false;
+    target.botPersonalityId = undefined;
+    target.botArchetype = undefined;
+    target.connected = true;
+
+    addLog(
+      room,
+      replacedName
+        ? `${user.name} ingresa al Equipo ${target.team === 0 ? 'A' : 'B'} (reemplaza a ${replacedName}).`
+        : `${user.name} se une al Equipo ${target.team === 0 ? 'A' : 'B'}.`,
+      target.team
+    );
+    broadcastRoom(room);
+    broadcastLobbyRooms();
+    scheduleBotIfNeeded(room);
     return { ok: true };
   }
 
@@ -1120,7 +1210,7 @@ export function handleUserAction(
   }
 
   const seatObj = room.state.seats.find((s) => s.id === user.id);
-  if (!seatObj) return { ok: false, error: 'No estás sentado en esta mesa' };
+  if (!seatObj) return { ok: false, error: 'Elige tu equipo para jugar en esta mesa' };
 
   return applyActionInternal(room, seatObj.seat, user.id, action);
 }

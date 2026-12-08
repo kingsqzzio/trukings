@@ -13,9 +13,12 @@ import type {
   EnvidoQueryAnswer,
   JuegoQueryAnswer,
   PartnerProfile,
+  PlayerSeat,
   QueryType,
+  TeamId,
   TrucoGameState,
 } from '../shared/trucoTypes.ts';
+import { getBotPersonality } from './botPersonalities.ts';
 
 export interface HandTelemetry {
   humanBluffSignals: number;
@@ -65,7 +68,8 @@ export function updateProfileFromHand(
   telemetry: HandTelemetry
 ): PartnerProfile {
   const trucoStrength = evaluateTrucoStrength(humanCards, vira);
-  const envidoPts = humanCards.length > 0 ? getRecommendedEnvidoAnswer(humanCards, vira) : 'Nada / No ligo';
+  const envidoPts =
+    humanCards.length > 0 ? getRecommendedEnvidoAnswer(humanCards, vira) : 'Nada / No ligo';
   const actualJuego = getRecommendedJuegoAnswer(humanCards, vira);
 
   let nextBluff = profile.bluff_rate;
@@ -105,9 +109,9 @@ export function updateProfileFromHand(
     } else {
       matched =
         telemetry.humanQueryAnswer === envidoPts ||
-        telemetry.humanQueryAnswer.replace('Envite', 'Envido') === envidoPts.replace('Envite', 'Envido');
+        telemetry.humanQueryAnswer.replace('Envite', 'Envido') ===
+          envidoPts.replace('Envite', 'Envido');
     }
-
 
     if (matched) {
       nextTrust = blend(nextTrust, 0.95, 0.25);
@@ -125,8 +129,7 @@ export function updateProfileFromHand(
 
   // 4. Evaluate aggression_score
   const aggSignal =
-    (telemetry.humanUsedCustomEnvido ? 0.88 : telemetry.humanCalledEnvido ? 0.7 : 0.35) *
-      0.5 +
+    (telemetry.humanUsedCustomEnvido ? 0.88 : telemetry.humanCalledEnvido ? 0.7 : 0.35) * 0.5 +
     (telemetry.humanCalledTruco ? 0.85 : 0.3) * 0.5;
   nextAggression = blend(nextAggression, aggSignal, 0.22);
 
@@ -195,6 +198,80 @@ export type BotDecision =
   | { type: 'raise_truco' }
   | { type: 'play_card'; cardId: string; faceDown?: boolean; sayText?: string };
 
+interface SeenCardAnalysis {
+  highestUnseenPower: number;
+  seenCardBonus: number;
+  oppFaceDownCount: number;
+  oppPlayedMaxVisible: number;
+}
+
+/**
+ * Expert card-counting analyzer: tracks every revealed face-up card on table + bot's hand + peeked partner card
+ * to determine if high trumps (Perico 100, Perica 95, Espadilla 90, Bastillo 85) are already dead/held.
+ */
+function analyzeSeenCards(
+  state: TrucoGameState,
+  bot: PlayerSeat,
+  botTeam: TeamId
+): SeenCardAnalysis {
+  const knownPowers = new Set<number>();
+  let oppFaceDownCount = 0;
+  let oppPlayedMaxVisible = -1;
+
+  for (const c of bot.hand) {
+    knownPowers.add(getCardPower(c, state.vira));
+  }
+  if (bot.peekedPartnerCard) {
+    knownPowers.add(getCardPower(bot.peekedPartnerCard, state.vira));
+  }
+  for (const baza of state.allBazasCards) {
+    for (const p of baza) {
+      if (p.faceDown) {
+        if (p.team !== botTeam) oppFaceDownCount += 1;
+      } else {
+        const pwr = getPlayedCardPower(p, state.vira);
+        knownPowers.add(pwr);
+        if (p.team !== botTeam && pwr > oppPlayedMaxVisible) {
+          oppPlayedMaxVisible = pwr;
+        }
+      }
+    }
+  }
+
+  // What is the strongest trump card an opponent could realistically still hold?
+  const topTrumps = [100, 95, 90, 85, 80, 75];
+  let highestUnseenPower = 70;
+  for (const p of topTrumps) {
+    if (!knownPowers.has(p)) {
+      highestUnseenPower = p;
+      break;
+    }
+  }
+
+  // If bot holds the highest remaining trump in deck (e.g. Perico+Perica are dead and bot has Espadilla 90),
+  // boost its Truco strength!
+  const myMax =
+    bot.hand.length > 0 ? Math.max(...bot.hand.map((c) => getCardPower(c, state.vira))) : 0;
+  let seenCardBonus = 0;
+  if (myMax >= highestUnseenPower && myMax >= 75) {
+    seenCardBonus += 12;
+  } else if (myMax >= 80 && !knownPowers.has(100)) {
+    // Still watch out for Perico
+  } else if (myMax >= 80 && knownPowers.has(100) && knownPowers.has(95)) {
+    seenCardBonus += 8;
+  }
+  if (oppFaceDownCount > 0) {
+    seenCardBonus += Math.min(8, oppFaceDownCount * 4);
+  }
+
+  return {
+    highestUnseenPower,
+    seenCardBonus,
+    oppFaceDownCount,
+    oppPlayedMaxVisible,
+  };
+}
+
 export function decideBotAction(
   state: TrucoGameState,
   botSeat: number,
@@ -204,10 +281,13 @@ export function decideBotAction(
   const bot = state.seats[botSeat];
   if (!bot || !bot.isBot || bot.folded) return null;
 
+  const persona = getBotPersonality(bot.botPersonalityId);
   const totalSeats = state.seats.length;
   const partnerSeat = getPartnerSeat(botSeat, totalSeats);
   const partner = partnerSeat !== null ? state.seats[partnerSeat] : null;
   const botTeam = bot.team;
+  const seen = analyzeSeenCards(state, bot, botTeam);
+
   const teamQuery =
     state.activeQuery && state.seats[state.activeQuery.fromSeat]?.team === botTeam
       ? state.activeQuery
@@ -232,7 +312,7 @@ export function decideBotAction(
     }
 
     if (state.activeQuery.type === 'juego') {
-      // If partner is on turn to beat a rival card and asked "¿Voy?", say ¡Vente / Voy! ONLY if I can beat that rival card; otherwise "No vengas"
+      // Exact rule: If partner asks "¿Voy?" when facing a rival card on board, say ¡Vente / Voy! ONLY if I can beat it
       if (!state.pendingTruco) {
         let oppMaxPower = -1;
         let teamMaxPower = -1;
@@ -256,25 +336,28 @@ export function decideBotAction(
       const maxPower =
         bot.hand.length > 0 ? Math.max(...bot.hand.map((c) => getCardPower(c, state.vira))) : 0;
 
-      // Coordinated public deception / slow-play:
-      // - Bot-to-bot teammates can bluff high ("Tengo algo") with empty hands (~18%) or disguise Perico/Perica ("Tengo poco"/"Tengo algo") (~24%)
-      // - Bot answering human partner stays reliable, occasionally disguising Perico/Perica as "Tengo algo" so rivals don't flee
+      // Personality-driven public deception / sandbagging:
       let answer: JuegoQueryAnswer = realAns;
       if (partner && partner.isBot) {
-        if (maxPower < 55 && Math.random() < 0.18) {
+        if (maxPower < 55 && Math.random() < persona.queryBluffRate) {
           answer = 'Tengo algo';
-        } else if (maxPower >= 90 && Math.random() < 0.24) {
+        } else if (maxPower >= 90 && Math.random() < persona.slowPlayRate * 0.65) {
           answer = state.pendingTruco ? 'Tengo algo' : 'Tengo poco';
         }
-      } else if (state.pendingTruco && maxPower >= 90 && Math.random() < 0.25) {
+      } else if (state.pendingTruco && maxPower >= 90 && Math.random() < persona.slowPlayRate * 0.55) {
+        // Disguise Perico/Perica to human partner during rival Truco so rivals don't smell a trap and fold
         answer = 'Tengo algo';
       }
       return { type: 'answer_query', answer };
     }
 
     let envAns = getRecommendedEnvidoAnswer(bot.hand, state.vira);
-    if (partner && partner.isBot && bot.envidoPoints < 22 && Math.random() < 0.14) {
-      envAns = 'Envite Alto';
+    if (partner && partner.isBot) {
+      if (bot.envidoPoints < 22 && Math.random() < persona.envidoBluffRate * 0.55) {
+        envAns = 'Envite Alto';
+      } else if (bot.envidoPoints >= 31 && Math.random() < persona.slowPlayRate * 0.35) {
+        envAns = 'Envite Medio';
+      }
     }
     return { type: 'answer_query', answer: envAns };
   }
@@ -282,12 +365,11 @@ export function decideBotAction(
   // 2. Pending Flor response (only ever created when rival ALSO has Flor)
   if (state.pendingFlor && state.pendingFlor.awaitingTeam === botTeam) {
     const oppTeam = botTeam === 0 ? 1 : 0;
-    const declineLosesMatch =
-      state.scores[oppTeam] + state.pendingFlor.declineStake >= 24;
+    const declineLosesMatch = state.scores[oppTeam] + state.pendingFlor.declineStake >= 24;
 
     if (bot.hasFlor) {
       if (state.pendingFlor.isFalta || state.pendingFlor.level === 3) {
-        return bot.florPoints >= 31 || declineLosesMatch
+        return bot.florPoints >= 31 - Math.round(persona.courageOnDefense * 3) || declineLosesMatch
           ? { type: 'accept_flor' }
           : { type: 'decline_flor' };
       }
@@ -302,7 +384,12 @@ export function decideBotAction(
       if (bot.florPoints >= 28 && state.pendingFlor.currentStake === 3) {
         return { type: 'raise_flor_envido', addAmount: 2 };
       }
-      if (state.pendingFlor.currentStake >= 6 && bot.florPoints < 26 && !declineLosesMatch) {
+      if (
+        state.pendingFlor.currentStake >= 6 &&
+        bot.florPoints < 26 &&
+        !declineLosesMatch &&
+        Math.random() > persona.courageOnDefense
+      ) {
         return { type: 'decline_flor' };
       }
       return { type: 'accept_flor' };
@@ -313,7 +400,7 @@ export function decideBotAction(
   // 3. Pending Envido response (responder to the right consults partner in 2v2!)
   if (state.pendingEnvido && state.pendingEnvido.awaitingTeam === botTeam) {
     if (bot.hasFlor && bot.florState === 'available' && bot.playedCards.length === 0) {
-      if (totalSeats === 4 && partner && !partner.folded && Math.random() < 0.45) {
+      if (totalSeats === 4 && partner && !partner.folded && Math.random() < persona.leyTendency * 0.7) {
         return { type: 'defer_envido_to_partner' };
       }
       return { type: 'sing_flor_entrada' };
@@ -330,7 +417,6 @@ export function decideBotAction(
       return { type: 'decline_envido' };
     }
 
-    // Consult partner first if in 2v2 and we haven't consulted on this Envido yet
     if (
       totalSeats === 4 &&
       partner &&
@@ -349,7 +435,6 @@ export function decideBotAction(
     const faltaPts = calculateFaltaPoints(state.scores);
     const declineLosesMatch = oppScore + declineStake >= 24;
 
-    // Respect explicit partner commands from human consultation
     let partnerEnvidoBonus = 0;
     if (teamQuery && teamQuery.type === 'envido' && teamQuery.answerText && partner) {
       const ans = teamQuery.answerText;
@@ -362,7 +447,7 @@ export function decideBotAction(
       if (state.pendingEnvido.consultedByBot && ans === 'No vayas') {
         return { type: 'decline_envido' };
       }
-      const trust = partner.isBot ? 0.95 : partnerProfile.query_trust;
+      const trust = partner.isBot ? 0.92 : partnerProfile.query_trust;
       if (ans === 'Envite Alto' || ans === 'Envido Alto') partnerEnvidoBonus = 5 * trust;
       else if (ans === 'Envite Medio' || ans === 'Envido Medio') partnerEnvidoBonus = 2.5 * trust;
       else if (ans === 'Envite Bajo' || ans === 'Envido Bajo') partnerEnvidoBonus = 1 * trust;
@@ -389,14 +474,13 @@ export function decideBotAction(
       return { type: 'raise_envido', addAmount: 2 };
     }
 
-    // Coordinated counter-bluff: when partner was consulted (or bots in 2v2) and stake is still low (2 pts),
-    // occasionally represent big Envido (raise +2) even with low points to push cautious rivals off!
+    // Personality-driven counter-bluff Envido raise (+2) with weak Envido to test rivals
     if (
       !state.pendingEnvido.isFalta &&
       stake <= 2 &&
       effective < 25 &&
       (totalSeats === 2 || Boolean(teamQuery?.answerText)) &&
-      Math.random() < (partner && !partner.isBot ? 0.08 : 0.16)
+      Math.random() < persona.envidoBluffRate * (partner && !partner.isBot ? 0.4 : 0.75)
     ) {
       return { type: 'raise_envido', addAmount: 2 };
     }
@@ -406,7 +490,12 @@ export function decideBotAction(
         ? { type: 'accept_envido' }
         : { type: 'decline_envido' };
     }
-    if (declineLosesMatch || effective >= 27 || (effective >= 24 && stake <= 2)) {
+    if (
+      declineLosesMatch ||
+      effective >= 27 ||
+      (effective >= 24 && stake <= 2) ||
+      (effective >= 22 && stake <= 2 && Math.random() < persona.courageOnDefense * 0.5)
+    ) {
       return { type: 'accept_envido' };
     }
     return { type: 'decline_envido' };
@@ -414,7 +503,6 @@ export function decideBotAction(
 
   // 4. Pending Truco response (responder consults partner in 2v2!)
   if (state.pendingTruco && state.pendingTruco.awaitingTeam === botTeam) {
-    // Consult partner first if 2v2 and not yet consulted for this pending Truco
     if (
       totalSeats === 4 &&
       partner &&
@@ -428,20 +516,18 @@ export function decideBotAction(
     const remaining = bot.hand;
     const oppTeam = botTeam === 0 ? 1 : 0;
     const lvl = state.pendingTruco.level;
-    let strength = evaluateTrucoStrength(remaining, state.vira);
+    let strength = evaluateTrucoStrength(remaining, state.vira) + seen.seenCardBonus;
     const maxBotPower =
       remaining.length > 0
         ? Math.max(...remaining.map((c) => getCardPower(c, state.vira)))
         : 0;
 
-    // Bonus for partner's peeked card
     if (bot.peekedPartnerCard) {
       const peekPower = getCardPower(bot.peekedPartnerCard, state.vira);
       if (peekPower >= 85) strength += 14;
       else if (peekPower >= 70) strength += 7;
     }
 
-    // Respect explicit partner commands & signals from Juego query
     if (teamQuery && teamQuery.type === 'juego' && teamQuery.answerText && partner) {
       const ans = teamQuery.answerText;
       if (state.pendingTruco.consultedByBot && ans === '¡Auméntale!') {
@@ -450,11 +536,11 @@ export function decideBotAction(
       if (state.pendingTruco.consultedByBot && ans === 'No vayas') {
         return { type: 'decline_truco' };
       }
-      const trust = partner.isBot ? 0.95 : partnerProfile.query_trust;
+      const trust = partner.isBot ? 0.92 : partnerProfile.query_trust;
       if (ans === '¡Vente / Voy!' || ans === 'Tengo juego / Vente') {
         strength += Math.round(18 * trust);
       } else if (ans === 'Tengo algo') {
-        strength += Math.round(9 * trust);
+        strength += Math.round(10 * trust);
       } else if (ans === 'Tengo poco') {
         strength +=
           !partner.isBot && partnerProfile.bluff_rate >= 0.45 ? 6 : Math.round(2 * trust);
@@ -501,9 +587,7 @@ export function decideBotAction(
         !partner.folded &&
         !state.currentBazaCards.some((c) => c.seat === partner.seat)
     );
-    const oppDeclineWinsMatch =
-      state.scores[oppTeam] + state.pendingTruco.declineStake >= 24;
-
+    const oppDeclineWinsMatch = state.scores[oppTeam] + state.pendingTruco.declineStake >= 24;
     const hasTopTrump = remaining.some((c) => getCardPower(c, state.vira) >= 88);
 
     // Deterministic board-state check on decisive tricks
@@ -533,7 +617,7 @@ export function decideBotAction(
       return lvl < 4 ? { type: 'raise_truco' } : { type: 'accept_truco' };
     }
 
-    // Tactical flee ("No quiero")
+    // Read opponent weakness: if opponent already passed/folded low and calls late Truco, courage can spot the bluff
     if (lostBaza1 && !hasTopTrump && strength < 42 && !oppDeclineWinsMatch) {
       return { type: 'decline_truco' };
     }
@@ -546,26 +630,35 @@ export function decideBotAction(
     if (state.teamDirectives[botTeam] === 'voy') strength += 15;
     if (state.teamDirectives[botTeam] === 'juega_alto') strength += 12;
 
-    // Coordinated counter-bluff raise ("meter Retruco" even on medium cards when consulted with partner)
+    // Personality reverse-bluff raise ("meter Retruco") only when top trump representation is plausible
     const partnerConsulted = Boolean(teamQuery?.answerText || state.teamDirectives[botTeam]);
     const coordinatedBluffRaise =
       lvl === 1 &&
       partnerConsulted &&
       !lostBaza1 &&
       oppCurrentMax < 80 &&
-      Math.random() < 0.14;
+      seen.highestUnseenPower >= 85 &&
+      Math.random() < persona.trucoBluffRate * 0.55;
 
+    const raiseTarget = (lvl === 1 ? 70 : lvl === 2 ? 80 : 88) + persona.aggressionBias;
     const canRaise =
       lvl < 4 &&
-      ((hasTopTrump || wonBaza1 || (baza1Parda && maxBotPower >= 88)) &&
-        strength >= (lvl === 1 ? 70 : lvl === 2 ? 80 : 88));
+      (hasTopTrump || wonBaza1 || (baza1Parda && maxBotPower >= 85)) &&
+      strength >= raiseTarget;
 
     if (canRaise || coordinatedBluffRaise) {
       return { type: 'raise_truco' };
     }
 
-    const threshold = lvl === 1 ? 38 : lvl === 2 ? 50 : lvl === 3 ? 64 : 74;
-    if (oppDeclineWinsMatch || strength >= threshold) {
+    const baseThreshold = lvl === 1 ? 38 : lvl === 2 ? 50 : lvl === 3 ? 64 : 74;
+    const threshold = baseThreshold + Math.round(persona.aggressionBias * 0.5);
+    const bluffCallOut =
+      lvl <= 2 &&
+      !lostBaza1 &&
+      oppCurrentMax < 65 &&
+      Math.random() < persona.courageOnDefense * 0.45;
+
+    if (oppDeclineWinsMatch || strength >= threshold || bluffCallOut) {
       return { type: 'accept_truco' };
     }
     return { type: 'decline_truco' };
@@ -580,19 +673,15 @@ export function decideBotAction(
   }
 
   // Decide on Flor in Baza 1 (Entrada vs Salir a Ley)
-  if (
-    state.bazaIndex === 0 &&
-    bot.playedCards.length === 0 &&
-    bot.florState === 'available'
-  ) {
-    const leyProb = totalSeats === 4 ? 0.48 : 0.28;
+  if (state.bazaIndex === 0 && bot.playedCards.length === 0 && bot.florState === 'available') {
+    const leyProb = totalSeats === 4 ? persona.leyTendency : persona.leyTendency * 0.6;
     if (Math.random() < leyProb) {
       return { type: 'hide_flor_ley' };
     }
     return { type: 'sing_flor_entrada' };
   }
 
-  // Occasional tactical A Ley bluff even without Flor
+  // Personality fakeout: declare A Ley without Flor to freeze rival Envido when bot holds weak Envido
   if (
     state.bazaIndex === 0 &&
     bot.playedCards.length === 0 &&
@@ -601,7 +690,8 @@ export function decideBotAction(
     !state.pendingEnvido &&
     !state.pendingFlor &&
     !state.pendingTruco &&
-    Math.random() < 0.08
+    bot.envidoPoints < 22 &&
+    Math.random() < persona.leyTendency * 0.16
   ) {
     return { type: 'hide_flor_ley' };
   }
@@ -613,7 +703,7 @@ export function decideBotAction(
   const canInitiateEnvidoByOrder =
     totalSeats === 2 || !partner || partner.folded || partnerPlayedThisBaza;
 
-  // In 2v2, initiate a Consulta with partner before Envido/Truco plays or bluffs!
+  // In 2v2, initiate a Consulta with partner before Envido/Truco plays or bluffs
   if (
     totalSeats === 4 &&
     partner &&
@@ -626,16 +716,16 @@ export function decideBotAction(
     if (
       !state.envidoResolved &&
       canInitiateEnvidoByOrder &&
-      (bot.envidoPoints >= 24 || Math.random() < 0.2)
+      (bot.envidoPoints >= 24 || Math.random() < persona.envidoBluffRate * 0.65)
     ) {
       return { type: 'ask_query', queryType: 'envido' };
     }
-    if (partner.isBot && botStrength >= 36 && botStrength <= 72) {
+    if (partner.isBot && botStrength >= 36 && botStrength <= 76) {
       return { type: 'ask_query', queryType: 'juego' };
     }
   }
 
-  // Call Envido in Baza 1 (only last-acting partner in 2v2; real strength OR slow-play bait OR coordinated bluff)
+  // Call Envido in Baza 1 (only last-acting partner in 2v2; real strength OR slow-play bait OR personality bluff)
   if (
     !state.envidoResolved &&
     !state.pendingEnvido &&
@@ -661,14 +751,14 @@ export function decideBotAction(
       effEnvido > 0 &&
       effEnvido < 25 &&
       (totalSeats === 2 || Boolean(teamQuery?.type === 'envido' && teamQuery.answerText)) &&
-      Math.random() < 0.2;
+      Math.random() < persona.envidoBluffRate * 0.7;
 
     if (effEnvido >= minEnvidoToCall || isBluffingEnvido) {
       if (faltaPts <= 4 && effEnvido >= 31) {
         return { type: 'call_envido', amount: faltaPts, isFalta: true };
       }
-      // Slow-play bait: with 32+ Envido, ~42% of the time sing standard Envido (2) to lure rival raises
-      if (effEnvido >= 32 && Math.random() < 0.42) {
+      // Slow-play bait: with 32+ Envido, use personality slowPlayRate to sing standard Envido (2)
+      if (effEnvido >= 32 && Math.random() < persona.slowPlayRate) {
         return { type: 'call_envido', amount: 2 };
       }
       const customAmount = isBluffingEnvido
@@ -684,13 +774,13 @@ export function decideBotAction(
     }
   }
 
-  // Call Truco / Raise Truco (including coordinated bluffs representing strong cards)
+  // Call Truco / Raise Truco (personality + card counting + bluffs)
   if (
     !state.pendingTruco &&
     state.trucoLevel < 4 &&
     (state.trucoLevel === 0 || state.trucoOwnerTeam === botTeam)
   ) {
-    let strength = evaluateTrucoStrength(bot.hand, state.vira);
+    let strength = evaluateTrucoStrength(bot.hand, state.vira) + seen.seenCardBonus;
     if (teamQuery?.type === 'juego' && teamQuery.answerText) {
       if (
         teamQuery.answerText === '¡Auméntale!' ||
@@ -711,7 +801,7 @@ export function decideBotAction(
         oppPublicQuery.answerText === 'No tengo nada' ||
         oppPublicQuery.answerText === 'Tengo poco'
       ) {
-        strength += 8;
+        strength += 9;
       } else if (
         oppPublicQuery.answerText === '¡Vente / Voy!' ||
         oppPublicQuery.answerText === 'Tengo juego / Vente'
@@ -721,9 +811,7 @@ export function decideBotAction(
     }
 
     const maxBotPower =
-      bot.hand.length > 0
-        ? Math.max(...bot.hand.map((c) => getCardPower(c, state.vira)))
-        : 0;
+      bot.hand.length > 0 ? Math.max(...bot.hand.map((c) => getCardPower(c, state.vira))) : 0;
     const wonBaza1 = state.bazaWinners[0] === botTeam;
     const baza1Parda = state.bazaWinners[0] === 'parda';
     const lostBaza1 =
@@ -751,46 +839,51 @@ export function decideBotAction(
       (wonBaza1 || baza1Parda || state.bazaIndex === 2) &&
       !oppUnplayed &&
       oppCurrentMax >= 0 &&
-      (teamCurrentMax > oppCurrentMax || maxBotPower > oppCurrentMax);
+      (teamCurrentMax > oppCurrentMax ||
+        maxBotPower > oppCurrentMax ||
+        (wonBaza1 && (teamCurrentMax === oppCurrentMax || maxBotPower === oppCurrentMax)));
 
-    // Slow-play trap: with monster hand (>= 82) on Baza 1 opening, hold Truco ~35% of time to bait rival
+    // Slow-play trap: with monster hand on Baza 1, hold Truco per personality slowPlayRate to bait rival
     const holdingMonsterToBait =
       state.trucoLevel === 0 &&
       state.bazaIndex === 0 &&
       strength >= 82 &&
       !guaranteedBazaWin &&
-      Math.random() < 0.35;
+      Math.random() < persona.slowPlayRate;
 
-    // Coordinated Truco Bluff: when consulted with partner (or in 1v1) and opponents look weak
+    // Personality Truco bluff: strongest when rivals passed face-down or after winning Baza 1
     const teamConsulted =
       totalSeats === 2 ||
       Boolean(teamQuery?.answerText && teamQuery.answerText !== 'No vayas') ||
       Boolean(state.teamDirectives[botTeam]);
+    const oppLookedWeak = oppCurrentMax < 70 || seen.oppFaceDownCount > 0;
     const canBluffWeak =
       state.trucoLevel === 0 &&
       teamConsulted &&
       !lostBaza1 &&
-      oppCurrentMax < 75 &&
-      strength >= 24 &&
-      strength < 56 &&
-      Math.random() < (state.bazaIndex >= 1 ? 0.22 : 0.1);
+      oppLookedWeak &&
+      strength >= 22 &&
+      strength < 58 &&
+      Math.random() <
+        persona.trucoBluffRate * (wonBaza1 || seen.oppFaceDownCount > 0 ? 0.95 : 0.45);
 
-    const trucoThreshold =
+    const partnerAdjustedThreshold =
       partner && !partner.isBot && partnerProfile.aggression_score < 0.38
         ? 64
         : partner && !partner.isBot && partnerProfile.aggression_score > 0.65
           ? 76
           : 70;
+    const trucoThreshold = partnerAdjustedThreshold + persona.aggressionBias;
 
     if (
       guaranteedBazaWin ||
       (!holdingMonsterToBait &&
         ((state.trucoLevel === 0 &&
           (strength >= trucoThreshold ||
-            (wonBaza1 && strength >= 56) ||
+            (wonBaza1 && strength >= 54) ||
             (baza1Parda && maxBotPower >= 85))) ||
-          (state.trucoLevel > 0 && state.trucoLevel < 3 && strength >= 80 && wonBaza1) ||
-          (state.trucoLevel === 3 && strength >= 90 && (wonBaza1 || maxBotPower >= 95)) ||
+          (state.trucoLevel > 0 && state.trucoLevel < 3 && strength >= 78 && wonBaza1) ||
+          (state.trucoLevel === 3 && strength >= 88 && (wonBaza1 || maxBotPower >= 95)) ||
           canBluffWeak))
     ) {
       return { type: 'call_truco' };
@@ -830,6 +923,7 @@ function chooseBotCard(
   const bot = state.seats[botSeat];
   if (!bot || bot.hand.length === 0) return null;
 
+  const persona = getBotPersonality(bot.botPersonalityId);
   const sortedAsc = [...bot.hand].sort(
     (a, b) => getCardPower(a, state.vira) - getCardPower(b, state.vira)
   );
@@ -844,7 +938,7 @@ function chooseBotCard(
   // 1st card (bazaIndex === 0) is ALWAYS visible; 2nd and 3rd cards of ANY player may be played face-down
   const canPlayFaceDown = state.bazaIndex > 0 && bot.playedCards.length >= 1;
 
-  // Explicit answer from human partner to bot's "¿Vengo?" before bot plays
+  // Explicit answer from human partner to bot's "¿Voy?" before bot plays
   const vengoAns =
     state.vengoResolvedBaza === state.bazaIndex &&
     state.activeQuery &&
@@ -895,11 +989,11 @@ function chooseBotCard(
     if (directive === 'voy' || baza1Parda || lostBaza1) {
       return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
     }
-    // Slow-play / trap in Baza 1 when holding Perico/Perica + another solid card: bait low first ~38%
+    // Personality slow-play / trap in Baza 1 when holding Perico/Perica + another solid card
     if (state.bazaIndex === 0 && sortedAsc.length === 3) {
       const topPower = getCardPower(sortedAsc[2], state.vira);
       const midPower = getCardPower(sortedAsc[1], state.vira);
-      if (topPower >= 90 && midPower >= 65 && Math.random() < 0.38) {
+      if (topPower >= 90 && midPower >= 65 && Math.random() < persona.slowPlayRate) {
         return { card: sortedAsc[0], faceDown: false };
       }
     }
@@ -983,6 +1077,16 @@ function chooseBotCard(
   if (beatingCards.length > 0) {
     if (baza1Parda && remainingSeatsInBaza > 0) {
       return { card: beatingCards[beatingCards.length - 1], faceDown: false };
+    }
+    // Economy check: avoid wasting Perico/Perica in Baza 1 against weak cards if a mid-high (65..85) already wins
+    if (state.bazaIndex === 0 && oppMaxPower < 65) {
+      const midWinner = beatingCards.find((c) => {
+        const pwr = getCardPower(c, state.vira);
+        return pwr >= 65 && pwr < 90;
+      });
+      if (midWinner) {
+        return { card: midWinner, faceDown: false };
+      }
     }
     return { card: beatingCards[0], faceDown: false };
   }

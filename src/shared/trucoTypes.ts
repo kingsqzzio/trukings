@@ -116,6 +116,8 @@ export interface PlayerSeat {
   id: string;
   name: string;
   isBot: boolean;
+  botPersonalityId?: string;
+  botArchetype?: string;
   connected: boolean;
   hand: Card[];
   playedCards: PlayedCard[];
@@ -252,6 +254,7 @@ export type PlayerAction =
   | { type: 'finish_peek' }
   | { type: 'configure_seat'; seat: number; action: 'add_bot' | 'clear_seat' }
   | { type: 'switch_mode'; mode: GameMode }
+  | { type: 'join_team'; team: TeamId; seat?: number }
   | { type: 'play_card'; cardId: string; faceDown?: boolean }
   | { type: 'call_envido'; amount: number; isFalta?: boolean }
   | { type: 'accept_envido' }

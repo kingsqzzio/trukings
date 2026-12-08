@@ -262,6 +262,9 @@ export default function App() {
     closeSocket();
     prevStateRef.current = null;
     setGameState(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
     loadRooms();
     fetchMyActiveRoom().then(setActiveRoom);
   };
