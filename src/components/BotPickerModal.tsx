@@ -75,12 +75,16 @@ export const BotPickerModal: React.FC<BotPickerModalProps> = ({
                 type="button"
                 disabled={isUsedElsewhere}
                 onClick={() => onSelect(persona.id)}
-                className={`group flex flex-col items-center rounded-xl border p-3 text-center transition-all ${
+                onTouchEnd={(e) => {
+                  e.preventDefault();
+                  if (!isUsedElsewhere) onSelect(persona.id);
+                }}
+                className={`group flex flex-col items-center rounded-xl border p-3 text-center transition-all touch-manipulation ${
                   isCurrent
                     ? 'border-[#D4A843] bg-[#18402C] ring-1 ring-[#D4A843]/60'
                     : isUsedElsewhere
                       ? 'border-white/5 bg-[#0A1C13]/60 opacity-45 cursor-not-allowed'
-                      : 'border-white/10 bg-[#0B2217] hover:border-[#D4A843]/70 hover:bg-[#133625] cursor-pointer'
+                      : 'border-white/10 bg-[#0B2217] hover:border-[#D4A843]/70 hover:bg-[#133625] active:bg-[#1C4632] cursor-pointer'
                 }`}
               >
                 <BotAvatar
