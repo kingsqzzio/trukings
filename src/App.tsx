@@ -277,8 +277,28 @@ export default function App() {
     soundFx.unlock();
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'action', action }));
+    } else if (wsRef.current && wsRef.current.readyState === WebSocket.CONNECTING) {
+      wsRef.current.addEventListener(
+        'open',
+        () => {
+          wsRef.current?.send(JSON.stringify({ type: 'action', action }));
+        },
+        { once: true }
+      );
     } else {
-      showError('Reconectando con la mesa...');
+      const roomId = activeRoomRef.current || gameState?.roomId;
+      if (roomId) {
+        connectToRoom(roomId);
+        setTimeout(() => {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'action', action }));
+          } else {
+            showError('Reconectando con la mesa...');
+          }
+        }, 900);
+      } else {
+        showError('Reconectando con la mesa...');
+      }
     }
   };
 
