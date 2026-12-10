@@ -184,17 +184,19 @@ export default function App() {
         setProfile(p);
         loadRooms();
 
-        fetchMyActiveRoom().then((active) => {
-          if (!mounted) return;
-          if (active) {
-            setActiveRoom(active);
-          }
-          const params = new URLSearchParams(window.location.search);
-          const inviteRoom = params.get('room');
-          if (inviteRoom) {
-            connectToRoom(inviteRoom.trim().toUpperCase());
-          }
-        });
+        const params = new URLSearchParams(window.location.search);
+        const inviteRoom = params.get('room');
+        if (inviteRoom) {
+          clearActiveRoomCode();
+          connectToRoom(inviteRoom.trim().toUpperCase());
+        } else {
+          fetchMyActiveRoom().then((active) => {
+            if (!mounted) return;
+            if (active) {
+              setActiveRoom(active);
+            }
+          });
+        }
       })
 
       .catch(() => {

@@ -1503,7 +1503,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       {teamSeats.map((s) => {
                         const isMe = s.id === user.id;
                         const canTakeSeat = !isMe && (!s.id || s.isBot);
-                        const canManageBot = (state.hostUserId === user.id || isSeated) && !isMe && (!s.id || s.isBot);
+                        const canManageBot = state.phase === 'LOBBY' && !isMe && (!s.id || s.isBot);
                         return (
                           <div
                             key={s.seat}

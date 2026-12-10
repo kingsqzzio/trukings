@@ -1239,8 +1239,7 @@ export function handleUserAction(
   }
 
   if (action.type === 'configure_seat') {
-    const isSeatedUser = room.state.seats.some((s) => s.id === user.id);
-    if (room.state.phase !== 'LOBBY' || (!isSeatedUser && room.state.hostUserId !== user.id)) {
+    if (room.state.phase !== 'LOBBY') {
       return { ok: false, error: 'No permitido' };
     }
     const target = room.state.seats[action.seat];
