@@ -330,6 +330,22 @@ export function attachSocket(roomId: string, user: KingsUser, ws: WebSocket): In
   const room = findRoomByCodeOrId(roomId);
   if (!room) return null;
 
+  // Unseat user from any other lobby rooms where they were seated
+  for (const [otherId, otherRoom] of rooms.entries()) {
+    if (otherId !== room.state.roomId && otherRoom.state.phase === 'LOBBY') {
+      const otherSeat = otherRoom.state.seats.find((s) => s.id === user.id);
+      if (otherSeat) {
+        otherSeat.id = '';
+        otherSeat.name = `Asiento ${otherSeat.seat + 1} (Libre)`;
+        otherSeat.isBot = false;
+        otherSeat.botPersonalityId = undefined;
+        otherSeat.botArchetype = undefined;
+        otherSeat.connected = false;
+        broadcastRoom(otherRoom);
+      }
+    }
+  }
+
   const existingSeat = room.state.seats.find((s) => s.id === user.id);
   // Once match is finished, do not allow external players to join an expired/ended table
   if (room.state.phase === 'MATCH_END' && !existingSeat) {
@@ -1197,8 +1213,9 @@ export function handleUserAction(
   }
 
   if (action.type === 'start_match') {
-    if (room.state.hostUserId !== user.id) {
-      return { ok: false, error: 'Solo el anfitrión puede iniciar' };
+    const isSeatedUser = room.state.seats.some((s) => s.id === user.id);
+    if (room.state.phase !== 'LOBBY' || (!isSeatedUser && room.state.hostUserId !== user.id)) {
+      return { ok: false, error: 'No permitido' };
     }
     if (room.state.seats.some((s) => s.id === '')) {
       return { ok: false, error: 'Completa todos los asientos con jugadores o bots' };
@@ -1211,7 +1228,8 @@ export function handleUserAction(
   }
 
   if (action.type === 'switch_mode') {
-    if (room.state.phase !== 'LOBBY' || room.state.hostUserId !== user.id) {
+    const isSeatedUser = room.state.seats.some((s) => s.id === user.id);
+    if (room.state.phase !== 'LOBBY' || (!isSeatedUser && room.state.hostUserId !== user.id)) {
       return { ok: false, error: 'No permitido' };
     }
     room.state.mode = action.mode;
@@ -1221,7 +1239,8 @@ export function handleUserAction(
   }
 
   if (action.type === 'configure_seat') {
-    if (room.state.phase !== 'LOBBY' || room.state.hostUserId !== user.id) {
+    const isSeatedUser = room.state.seats.some((s) => s.id === user.id);
+    if (room.state.phase !== 'LOBBY' || (!isSeatedUser && room.state.hostUserId !== user.id)) {
       return { ok: false, error: 'No permitido' };
     }
     const target = room.state.seats[action.seat];

@@ -1444,7 +1444,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   )}
                   <span>{copiedCode ? 'Enlace copiado' : 'Copiar enlace'}</span>
                 </button>
-                {state.hostUserId === user.id && (
+                {(state.hostUserId === user.id || isSeated) && (
                   <div className="flex gap-1 rounded-lg bg-[#0A1E14] p-1">
                     <button
                       type="button"
@@ -1503,7 +1503,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       {teamSeats.map((s) => {
                         const isMe = s.id === user.id;
                         const canTakeSeat = !isMe && (!s.id || s.isBot);
-                        const canManageBot = state.hostUserId === user.id && !isMe && (!s.id || s.isBot);
+                        const canManageBot = (state.hostUserId === user.id || isSeated) && !isMe && (!s.id || s.isBot);
                         return (
                           <div
                             key={s.seat}
@@ -1612,7 +1612,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <span>Menú Principal</span>
               </button>
 
-              {state.hostUserId === user.id && (
+              {(state.hostUserId === user.id || isSeated) && (
                 <button
                   type="button"
                   disabled={state.seats.some((s) => !s.id)}
