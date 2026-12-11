@@ -100,6 +100,20 @@
                     app:backgroundTint="@color/gold_accent"
                     app:cornerRadius="12dp" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/guestContinueButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/guest_continue_cta"
+                    android:textAllCaps="false"
+                    android:textColor="@color/muted_text"
+                    android:textSize="13sp"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/gold_accent"
+                    app:strokeWidth="1dp" />
+
                 <TextView
                     android:id="@+id/versionLabel"
                     android:layout_width="wrap_content"

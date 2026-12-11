@@ -42,6 +42,33 @@ function persistAll() {
   }
 }
 
+function normalizeProfile(p: PartnerProfile): PartnerProfile {
+  const played = Number(p.matches_played || 0);
+  const won = Number(p.matches_won || 0);
+  const lost =
+    typeof p.matches_lost === 'number' ? p.matches_lost : Math.max(0, played - won);
+  return {
+    ...p,
+    matches_played: played,
+    matches_won: won,
+    matches_lost: lost,
+    stats_1v1: p.stats_1v1
+      ? {
+          played: Number(p.stats_1v1.played || 0),
+          won: Number(p.stats_1v1.won || 0),
+          lost: Number(p.stats_1v1.lost || 0),
+        }
+      : { played: 0, won: 0, lost: 0 },
+    stats_2v2: p.stats_2v2
+      ? {
+          played: Number(p.stats_2v2.played || 0),
+          won: Number(p.stats_2v2.won || 0),
+          lost: Number(p.stats_2v2.lost || 0),
+        }
+      : { played: 0, won: 0, lost: 0 },
+  };
+}
+
 export function createDefaultProfile(userId: string, userEmail: string): PartnerProfile {
   return {
     userId,
@@ -53,6 +80,9 @@ export function createDefaultProfile(userId: string, userEmail: string): Partner
     hands_observed: 0,
     matches_played: 0,
     matches_won: 0,
+    matches_lost: 0,
+    stats_1v1: { played: 0, won: 0, lost: 0 },
+    stats_2v2: { played: 0, won: 0, lost: 0 },
     last_adaptation_note:
       'Perfil inicial calibrado: juego equilibrado esperando las primeras manos juntos.',
     updated_at: Date.now(),
@@ -64,7 +94,8 @@ function isRealEmail(email: string): boolean {
   return (
     normalized.includes('@') &&
     !normalized.endsWith('@local.preview') &&
-    !normalized.endsWith('@kings.qzz.io')
+    !normalized.endsWith('@kings.qzz.io') &&
+    !normalized.endsWith('@kings.hub')
   );
 }
 
@@ -83,24 +114,25 @@ export function getPartnerProfile(userId: string, userEmail: string): PartnerPro
   ensureLoaded();
   const existing = memoryStore.get(userId);
   if (existing) {
-    if (isRealEmail(userEmail) && existing.userEmail !== userEmail) {
-      const updated = { ...existing, userEmail, updated_at: Date.now() };
+    const normalized = normalizeProfile(existing);
+    if (isRealEmail(userEmail) && normalized.userEmail !== userEmail) {
+      const updated = { ...normalized, userEmail, updated_at: Date.now() };
       memoryStore.set(userId, updated);
       persistAll();
       return updated;
     }
-    return existing;
+    return normalized;
   }
 
   // Recover existing profile by verified email (e.g., logging in from Android APK via Google Sign-In)
   const matchedByEmail = findByEmail(userEmail);
   if (matchedByEmail) {
-    const recovered: PartnerProfile = {
+    const recovered: PartnerProfile = normalizeProfile({
       ...matchedByEmail,
       userId,
       userEmail: userEmail || matchedByEmail.userEmail,
       updated_at: Date.now(),
-    };
+    });
     memoryStore.set(userId, recovered);
     persistAll();
     return recovered;
@@ -114,7 +146,7 @@ export function getPartnerProfile(userId: string, userEmail: string): PartnerPro
 
 export function savePartnerProfile(profile: PartnerProfile): PartnerProfile {
   ensureLoaded();
-  const updated = { ...profile, updated_at: Date.now() };
+  const updated = normalizeProfile({ ...profile, updated_at: Date.now() });
   memoryStore.set(profile.userId, updated);
   if (isRealEmail(updated.userEmail)) {
     const target = updated.userEmail.trim().toLowerCase();
@@ -128,9 +160,27 @@ export function savePartnerProfile(profile: PartnerProfile): PartnerProfile {
   return updated;
 }
 
+export function updateProfileDisplayName(
+  userId: string,
+  userEmail: string,
+  displayName: string
+): PartnerProfile {
+  const clean = displayName.trim().slice(0, 22);
+  const current = getPartnerProfile(userId, userEmail);
+  return savePartnerProfile({
+    ...current,
+    display_name: clean || current.display_name,
+  });
+}
+
 export function resetPartnerProfile(userId: string, userEmail: string): PartnerProfile {
   ensureLoaded();
-  const fresh = createDefaultProfile(userId, userEmail);
+  const existing = memoryStore.get(userId);
+  const preservedName = existing?.display_name;
+  const fresh: PartnerProfile = {
+    ...createDefaultProfile(userId, userEmail),
+    ...(preservedName ? { display_name: preservedName } : {}),
+  };
   memoryStore.set(userId, fresh);
   if (isRealEmail(userEmail)) {
     const target = userEmail.trim().toLowerCase();

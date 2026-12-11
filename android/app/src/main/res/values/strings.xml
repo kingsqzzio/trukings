@@ -3,6 +3,8 @@
     <string name="app_name">TruKings</string>
     <string name="app_subtitle">Truco Venezolano Online &amp; IA Adaptativa</string>
     <string name="google_sign_in_cta">Continuar con Google</string>
+    <string name="guest_continue_cta">Continuar como invitado</string>
     <string name="google_sign_in_desc">Inicia sesión con tu cuenta de Google para jugar en línea y recuperar tu perfil, historial y compañero bot.</string>
-    <string name="checking_session">Verificando sesión…</string>
+    <string name="checking_session">Abriendo selector de Google…</string>
+    <string name="google_client_id_missing">Falta GOOGLE_WEB_CLIENT_ID en el servidor o en las variables de GitHub para abrir el selector de cuentas Gmail (SHA-1 APK: 51:D1:0D:40:54:A9:58:F2:82:FE:A7:88:87:49:F7:8B:8C:49:23:FF). También puedes continuar como invitado.</string>
 </resources>

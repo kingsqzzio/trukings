@@ -20,8 +20,10 @@ import {
   fetchMyActiveRoom,
   fetchOpenRooms,
   leaveGameRoom,
+  logoutSession,
   resetPartnerProfileApi,
   saveActiveRoomCode,
+  updateProfileDisplayNameApi,
   verifySession,
 } from './utils/apiClient';
 import { soundFx } from './utils/soundFx';
@@ -341,6 +343,38 @@ export default function App() {
     }
   };
 
+  const handleSaveDisplayName = async (name: string): Promise<boolean> => {
+    try {
+      const updated = await updateProfileDisplayNameApi(name);
+      setUser((prev) => (prev ? { ...prev, name: updated.user.name } : updated.user));
+      setProfile(updated.profile);
+      return true;
+    } catch {
+      showError('No se pudo guardar tu nombre en el perfil.');
+      return false;
+    }
+  };
+
+  const handleLogout = async () => {
+    closeSocket();
+    clearActiveRoomCode();
+    prevStateRef.current = null;
+    setGameState(null);
+    setActiveRoom(null);
+    setProfileOpen(false);
+    await logoutSession();
+    // Outside Android APK, refresh session cleanly
+    if (typeof window !== 'undefined' && !window.TruKingsNative?.signOut) {
+      try {
+        const { user: freshUser, profile: freshProfile } = await verifySession();
+        setUser(freshUser);
+        setProfile(freshProfile);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
   if (!user) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#0B2419] text-[#F7F4EC]">
@@ -382,6 +416,8 @@ export default function App() {
             onJoinRoom={handleJoinRoom}
             onOpenRules={() => setRulesOpen(true)}
             onOpenProfile={() => setProfileOpen(true)}
+            onSaveDisplayName={handleSaveDisplayName}
+            onLogout={handleLogout}
           />
         </>
       )}
@@ -390,9 +426,11 @@ export default function App() {
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
       <PartnerProfileDrawer
         open={profileOpen}
+        user={user}
         profile={profile}
         onClose={() => setProfileOpen(false)}
         onReset={handleResetProfile}
+        onLogout={handleLogout}
       />
     </>
   );

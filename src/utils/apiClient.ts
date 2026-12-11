@@ -214,6 +214,48 @@ export async function fetchPartnerProfile(): Promise<PartnerProfile> {
   return data.profile;
 }
 
+export async function updateProfileDisplayNameApi(
+  name: string
+): Promise<{ profile: PartnerProfile; user: KingsUser }> {
+  const clean = name.trim().slice(0, 22);
+  setLocalPlayerName(clean);
+  const res = await fetch(`${BASE_PATH}/api/profile/name`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: authHeaders(),
+    body: JSON.stringify({ name: clean }),
+  });
+  if (!res.ok) {
+    throw new Error('No se pudo guardar el nombre en el perfil.');
+  }
+  const data = (await res.json()) as { profile: PartnerProfile; user: KingsUser };
+  if (data.user) {
+    verifiedSessionUser = data.user;
+  }
+  return data;
+}
+
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetch(`${BASE_PATH}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders(),
+    });
+  } catch {
+    // Ignore network failures during logout
+  }
+  if (typeof window !== 'undefined') {
+    window.TruKingsAndroidAuthToken = undefined;
+    verifiedSessionUser = null;
+    try {
+      window.TruKingsNative?.signOut?.();
+    } catch {
+      // Ignore outside APK
+    }
+  }
+}
+
 export async function resetPartnerProfileApi(): Promise<PartnerProfile> {
   const res = await fetch(`${BASE_PATH}/api/profile/reset`, {
     method: 'POST',

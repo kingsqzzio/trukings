@@ -532,14 +532,34 @@ function finishMatch(room: InternalRoom, winnerTeam: TeamId) {
   room.state.phase = 'MATCH_END';
   room.state.matchWinnerTeam = winnerTeam;
 
-  // Update matches_played / matches_won in PartnerProfile for human players with bot partners
+  // Update overall and mode-specific (1v1 / 2v2) match statistics in PartnerProfile
   for (const seat of room.state.seats) {
     if (!seat.isBot && seat.id) {
-      const profile = getPartnerProfile(seat.id, `${seat.id}@kings.hub`);
+      const profile = getPartnerProfile(seat.id, '');
+      const won = seat.team === winnerTeam;
       profile.matches_played += 1;
-      if (seat.team === winnerTeam) {
+      if (won) {
         profile.matches_won += 1;
+      } else {
+        profile.matches_lost = (profile.matches_lost || 0) + 1;
       }
+
+      if (room.state.mode === '1v1') {
+        const prev1 = profile.stats_1v1 || { played: 0, won: 0, lost: 0 };
+        profile.stats_1v1 = {
+          played: prev1.played + 1,
+          won: prev1.won + (won ? 1 : 0),
+          lost: prev1.lost + (won ? 0 : 1),
+        };
+      } else {
+        const prev2 = profile.stats_2v2 || { played: 0, won: 0, lost: 0 };
+        profile.stats_2v2 = {
+          played: prev2.played + 1,
+          won: prev2.won + (won ? 1 : 0),
+          lost: prev2.lost + (won ? 0 : 1),
+        };
+      }
+
       savePartnerProfile(profile);
     }
   }
@@ -2169,7 +2189,7 @@ export function broadcastRoom(room: InternalRoom) {
     const payload = JSON.stringify({
       type: 'state_update',
       state: sanitizeStateForUser(room.state, userId),
-      partnerProfile: getRoomPartnerProfile(room),
+      partnerProfile: getPartnerProfile(userId, ''),
     });
     for (const ws of sockets) {
       if (ws.readyState === WebSocket.OPEN) {

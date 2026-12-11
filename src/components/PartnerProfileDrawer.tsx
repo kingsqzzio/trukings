@@ -1,12 +1,14 @@
 import React from 'react';
 import { Download, LogOut, RotateCcw, X } from 'lucide-react';
-import type { PartnerProfile } from '../shared/trucoTypes';
+import type { KingsUser, PartnerProfile } from '../shared/trucoTypes';
 
 interface PartnerProfileDrawerProps {
   open: boolean;
+  user?: KingsUser | null;
   profile: PartnerProfile | null;
   onClose: () => void;
   onReset: () => void;
+  onLogout?: () => void;
 }
 
 function MetricRow({
@@ -40,13 +42,20 @@ function MetricRow({
 
 export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
   open,
+  user,
   profile,
   onClose,
   onReset,
+  onLogout,
 }) => {
   if (!open || !profile) return null;
 
   const nativeBridge = typeof window !== 'undefined' ? window.TruKingsNative : undefined;
+  const isGoogleOrApk = Boolean(nativeBridge) || Boolean(user?.id.startsWith('google_'));
+  const totalLost =
+    profile.matches_lost ?? Math.max(0, profile.matches_played - profile.matches_won);
+  const s1 = profile.stats_1v1 ?? { played: 0, won: 0, lost: 0 };
+  const s2 = profile.stats_2v2 ?? { played: 0, won: 0, lost: 0 };
 
   return (
     <div
@@ -60,10 +69,10 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
           <div className="flex items-center justify-between border-b border-white/10 pb-4">
             <div>
               <h2 id="ai-profile-title" className="font-display text-xl font-bold text-[#F5C542]">
-                IA Adaptativa del Compañero
+                Perfil y Compañero IA
               </h2>
               <p className="mt-0.5 text-xs text-[#BAC8C0]">
-                {profile.hands_observed} manos observadas · {profile.matches_won}/{profile.matches_played} victorias
+                {user?.name || profile.display_name || 'Jugador'} · {profile.hands_observed} manos observadas
               </p>
             </div>
             <button
@@ -76,7 +85,37 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
             </button>
           </div>
 
-          <div className="mt-5 rounded-xl border border-[#D4A843]/25 bg-[#153526] p-4">
+          <div className="mt-5 grid grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#0A1E14] p-3.5 text-center">
+            <div>
+              <div className="text-[11px] font-medium text-[#9FB2A7]">Total</div>
+              <div className="mt-1 font-mono-tabular text-sm font-bold">
+                <span className="text-emerald-300">{profile.matches_won}G</span>
+                <span className="mx-1 text-white/35">/</span>
+                <span className="text-rose-300">{totalLost}P</span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-[#7E9488]">{profile.matches_played} partidas</div>
+            </div>
+            <div className="border-x border-white/10 px-1">
+              <div className="text-[11px] font-medium text-[#9FB2A7]">1 vs 1</div>
+              <div className="mt-1 font-mono-tabular text-sm font-bold">
+                <span className="text-emerald-300">{s1.won}G</span>
+                <span className="mx-1 text-white/35">/</span>
+                <span className="text-rose-300">{s1.lost}P</span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-[#7E9488]">{s1.played} partidas</div>
+            </div>
+            <div>
+              <div className="text-[11px] font-medium text-[#9FB2A7]">2 vs 2</div>
+              <div className="mt-1 font-mono-tabular text-sm font-bold">
+                <span className="text-emerald-300">{s2.won}G</span>
+                <span className="mx-1 text-white/35">/</span>
+                <span className="text-rose-300">{s2.lost}P</span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-[#7E9488]">{s2.played} partidas</div>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-[#D4A843]/25 bg-[#153526] p-4">
             <div className="text-xs font-semibold tracking-wide text-[#F5C542]">
               Estrategia activa del compañero bot
             </div>
@@ -112,14 +151,18 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
             />
           </div>
 
-          {nativeBridge && (
+          {isGoogleOrApk && (
             <div className="mt-6 rounded-xl border border-white/15 bg-[#0A1E14] p-4 space-y-3">
-              <div className="flex items-center justify-between text-xs text-[#BAC8C0]">
-                <span>Cuenta: {profile.userEmail}</span>
-                <span>APK {nativeBridge.getAppVersion?.() || ''}</span>
+              <div className="flex items-center justify-between gap-2 text-xs text-[#BAC8C0]">
+                <span className="truncate">
+                  Cuenta: {user?.email || profile.userEmail || 'Sesión local'}
+                </span>
+                {nativeBridge?.getAppVersion && (
+                  <span className="shrink-0">APK {nativeBridge.getAppVersion()}</span>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
-                {nativeBridge.checkForUpdates && (
+                {nativeBridge?.checkForUpdates && (
                   <button
                     type="button"
                     onClick={() => nativeBridge.checkForUpdates?.()}
@@ -129,10 +172,16 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
                     Buscar actualización
                   </button>
                 )}
-                {nativeBridge.signOut && (
+                {(onLogout || nativeBridge?.signOut) && (
                   <button
                     type="button"
-                    onClick={() => nativeBridge.signOut?.()}
+                    onClick={() => {
+                      if (onLogout) {
+                        onLogout();
+                      } else {
+                        nativeBridge?.signOut?.();
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/35 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/20"
                   >
                     <LogOut className="h-3.5 w-3.5" />

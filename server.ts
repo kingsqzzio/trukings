@@ -19,7 +19,11 @@ import {
   sanitizeStateForUser,
 } from './src/server/gameManager.ts';
 
-import { getPartnerProfile, resetPartnerProfile } from './src/server/profileStore.ts';
+import {
+  getPartnerProfile,
+  resetPartnerProfile,
+  updateProfileDisplayName,
+} from './src/server/profileStore.ts';
 import type { GameMode, KingsUser, PlayerAction } from './src/shared/trucoTypes.ts';
 
 dotenv.config();
@@ -252,16 +256,24 @@ function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, query
   };
 }
 
+function withSavedDisplayName(user: KingsUser): KingsUser {
+  const profile = getPartnerProfile(user.id, user.email);
+  if (profile.display_name && profile.display_name.trim().length > 0) {
+    return { ...user, name: profile.display_name.trim() };
+  }
+  return user;
+}
+
 async function resolveRequestUser(req: http.IncomingMessage): Promise<KingsUser> {
   const authHeader = req.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     if (token) {
       const googleUser = await verifyGoogleIdToken(token);
-      if (googleUser) return googleUser;
+      if (googleUser) return withSavedDisplayName(googleUser);
     }
   }
-  return extractKingsUser(req);
+  return withSavedDisplayName(extractKingsUser(req));
 }
 
 async function startServer() {
@@ -270,6 +282,12 @@ async function startServer() {
   app.use(express.json());
 
   const apiRouter = express.Router();
+
+  apiRouter.get('/public-config', (_req: Request, res: Response) => {
+    res.json({
+      googleWebClientId: (process.env.GOOGLE_WEB_CLIENT_ID || '').trim(),
+    });
+  });
 
   // Kings Hub / Google APK session verification
   apiRouter.get('/auth/verify', async (req: Request, res: Response) => {
@@ -292,12 +310,13 @@ async function startServer() {
       return;
     }
 
-    const user = await verifyGoogleIdToken(rawBearer);
-    if (!user) {
+    const rawUser = await verifyGoogleIdToken(rawBearer);
+    if (!rawUser) {
       res.status(401).json({ authenticated: false, error: 'Token de Google inválido o expirado' });
       return;
     }
 
+    const user = withSavedDisplayName(rawUser);
     const sessionToken = signSessionToken(user);
     res.setHeader('Set-Cookie', buildSessionCookieHeader(req, sessionToken, SESSION_MAX_AGE_SECONDS));
     const profile = getPartnerProfile(user.id, user.email);
@@ -323,6 +342,27 @@ async function startServer() {
     const user = await resolveRequestUser(req);
     const profile = getPartnerProfile(user.id, user.email);
     res.json({ profile });
+  });
+
+  apiRouter.post('/profile/name', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
+    const body = req.body as { name?: unknown };
+    const rawName = typeof body?.name === 'string' ? body.name.trim().slice(0, 22) : '';
+    if (rawName.length < 2) {
+      res.status(400).json({ error: 'El nombre debe tener al menos 2 caracteres.' });
+      return;
+    }
+    const profile = updateProfileDisplayName(user.id, user.email, rawName);
+    const updatedUser: KingsUser = { ...user, name: rawName };
+    const cookies = parseCookies(req);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      const refreshedToken = signSessionToken(updatedUser);
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookieHeader(req, refreshedToken, SESSION_MAX_AGE_SECONDS)
+      );
+    }
+    res.json({ profile, user: updatedUser });
   });
 
   apiRouter.post('/profile/reset', async (req: Request, res: Response) => {
@@ -415,7 +455,7 @@ async function startServer() {
     const roomId = parsedUrl.searchParams.get('roomId') || '';
     const qUserId = parsedUrl.searchParams.get('clientId') || undefined;
     const qUserName = parsedUrl.searchParams.get('clientName') || undefined;
-    const user = extractKingsUser(request, qUserId, qUserName);
+    const user = withSavedDisplayName(extractKingsUser(request, qUserId, qUserName));
 
     const room = attachSocket(roomId, user, ws);
     if (!room) {

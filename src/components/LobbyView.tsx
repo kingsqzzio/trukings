@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowRight, Bot, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, BookOpen, Bot, Check, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
 import type { GameMode, KingsUser, PartnerProfile, RoomSummary } from '../shared/trucoTypes';
 import { type ActiveRoomInfo, setLocalPlayerName } from '../utils/apiClient';
 import { SpanishCard } from './SpanishCard';
@@ -15,6 +15,8 @@ interface LobbyViewProps {
   onJoinRoom: (roomIdOrCode: string) => void;
   onOpenRules: () => void;
   onOpenProfile: () => void;
+  onSaveDisplayName: (name: string) => Promise<boolean>;
+  onLogout?: () => void;
 }
 
 
@@ -29,17 +31,48 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onJoinRoom,
   onOpenRules,
   onOpenProfile,
+  onSaveDisplayName,
+  onLogout,
 }) => {
   const [selectedMode, setSelectedMode] = useState<GameMode>('2v2');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [displayName, setDisplayName] = useState(user.name);
+  const [savingName, setSavingName] = useState(false);
+  const [nameSaved, setNameSaved] = useState(false);
 
+  useEffect(() => {
+    setDisplayName(user.name);
+  }, [user.name]);
 
-  const handleNameBlur = () => {
-    if (displayName.trim()) {
-      setLocalPlayerName(displayName.trim());
+  const isAndroidOrGoogleSession =
+    (typeof window !== 'undefined' && Boolean(window.TruKingsNative)) ||
+    user.id.startsWith('google_');
+
+  const persistName = async (candidate: string) => {
+    const clean = candidate.trim().slice(0, 22);
+    if (clean.length < 2 || clean === user.name) {
+      if (clean) setLocalPlayerName(clean);
+      return;
+    }
+    setSavingName(true);
+    setNameSaved(false);
+    const ok = await onSaveDisplayName(clean);
+    setSavingName(false);
+    if (ok) {
+      setNameSaved(true);
+      setTimeout(() => setNameSaved(false), 2400);
     }
   };
+
+  const handleNameBlur = () => {
+    void persistName(displayName);
+  };
+
+  const totalLost = profile
+    ? profile.matches_lost ?? Math.max(0, profile.matches_played - profile.matches_won)
+    : 0;
+  const stats1v1 = profile?.stats_1v1 ?? { played: 0, won: 0, lost: 0 };
+  const stats2v2 = profile?.stats_2v2 ?? { played: 0, won: 0, lost: 0 };
 
   return (
     <div className="min-h-screen bg-[#0B2419] text-[#F7F4EC]">
@@ -157,9 +190,21 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   <h2 className="font-display text-xl font-semibold text-[#F7F4EC]">
                     Configurar Partida
                   </h2>
-                  <p className="text-xs text-[#BAC8C0]">
-                    Conectado como {displayName} · Acceso completo habilitado
-                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#BAC8C0]">
+                    <span>
+                      Conectado como <strong className="text-[#F7F4EC]">{user.name}</strong>
+                    </span>
+                    {isAndroidOrGoogleSession && onLogout && (
+                      <button
+                        type="button"
+                        onClick={onLogout}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-400/35 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-200 hover:bg-red-500/20 transition-colors"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>Cerrar sesión</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1 rounded-lg bg-[#0B2016] p-1">
@@ -188,10 +233,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 </div>
               </div>
 
-              {/* Player Alias input when in local preview */}
-              {user.email.endsWith('@local.preview') && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <label htmlFor="player-alias" className="text-xs font-medium text-[#BAC8C0]">
+              {/* Persistent Player Display Name (saved in server profile across sessions) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void persistName(displayName);
+                }}
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[230px]">
+                  <label htmlFor="player-alias" className="text-xs font-medium text-[#BAC8C0] whitespace-nowrap">
                     Nombre en mesa:
                   </label>
                   <input
@@ -201,10 +252,44 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     onChange={(e) => setDisplayName(e.target.value)}
                     onBlur={handleNameBlur}
                     maxLength={22}
-                    className="rounded-lg border border-white/15 bg-[#0B2016] px-3 py-1.5 text-sm text-[#F7F4EC] focus:border-[#D4A843] focus:outline-none"
+                    placeholder="Tu nombre"
+                    className="min-w-[140px] flex-1 max-w-[210px] rounded-lg border border-white/15 bg-[#0B2016] px-3 py-1.5 text-sm text-[#F7F4EC] focus:border-[#D4A843] focus:outline-none"
                   />
+                  <button
+                    type="submit"
+                    disabled={savingName || displayName.trim().length < 2 || displayName.trim() === user.name}
+                    className="rounded-lg border border-[#D4A843]/40 bg-[#D4A843]/15 px-3 py-1.5 text-xs font-semibold text-[#F5C542] hover:bg-[#D4A843]/25 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {savingName ? 'Guardando...' : 'Guardar'}
+                  </button>
+                  {nameSaved && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-300">
+                      <Check className="h-3.5 w-3.5" />
+                      Guardado en perfil
+                    </span>
+                  )}
                 </div>
-              )}
+
+                {/* Mobile quick actions so Reglamento & Estadísticas/IA are directly accessible on phones */}
+                <div className="flex md:hidden items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenRules}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B2016] px-3 py-1.5 text-xs font-medium text-[#D5E0D9] hover:bg-white/10"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#F5C542]" />
+                    <span>Reglas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenProfile}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B2016] px-3 py-1.5 text-xs font-medium text-[#D5E0D9] hover:bg-white/10"
+                  >
+                    <Trophy className="h-3.5 w-3.5 text-[#F5C542]" />
+                    <span>Perfil IA</span>
+                  </button>
+                </div>
+              </form>
 
               {/* Showcase cards preview for chosen mode */}
               <div className="flex flex-wrap items-center justify-between gap-6 rounded-xl bg-[#0C2419] p-4">
@@ -338,14 +423,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
             </div>
 
-            {/* Adaptive AI Summary */}
+            {/* Adaptive AI Summary & Match Win/Loss Statistics */}
             {profile && (
-              <div className="rounded-2xl border border-[#D4A843]/25 bg-[#102E20] p-6 space-y-4">
+              <div className="rounded-2xl border border-[#D4A843]/25 bg-[#102E20] p-6 space-y-5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-[#F5C542]" />
+                    <Trophy className="h-4 w-4 text-[#F5C542]" />
                     <h2 className="font-display text-lg font-semibold text-[#F7F4EC]">
-                      Memoria de tu Compañero Bot
+                      Historial y Compañero Bot
                     </h2>
                   </div>
                   <button
@@ -355,6 +440,48 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   >
                     Ver detalle
                   </button>
+                </div>
+
+                {/* Match Record Breakdown (Total, 1v1, 2v2) */}
+                <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-[#0B2016] p-3 text-center">
+                  <div>
+                    <div className="text-[11px] font-medium text-[#9FB2A7]">Total</div>
+                    <div className="mt-1 font-mono-tabular text-sm font-bold text-[#F7F4EC]">
+                      <span className="text-emerald-300">{profile.matches_won}G</span>
+                      <span className="mx-1 text-white/35">/</span>
+                      <span className="text-rose-300">{totalLost}P</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-[#7E9488]">
+                      {profile.matches_played} jugadas
+                    </div>
+                  </div>
+                  <div className="border-x border-white/10 px-1">
+                    <div className="text-[11px] font-medium text-[#9FB2A7]">1 vs 1</div>
+                    <div className="mt-1 font-mono-tabular text-sm font-bold text-[#F7F4EC]">
+                      <span className="text-emerald-300">{stats1v1.won}G</span>
+                      <span className="mx-1 text-white/35">/</span>
+                      <span className="text-rose-300">{stats1v1.lost}P</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-[#7E9488]">
+                      {stats1v1.played} jugadas
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-medium text-[#9FB2A7]">2 vs 2</div>
+                    <div className="mt-1 font-mono-tabular text-sm font-bold text-[#F7F4EC]">
+                      <span className="text-emerald-300">{stats2v2.won}G</span>
+                      <span className="mx-1 text-white/35">/</span>
+                      <span className="text-rose-300">{stats2v2.lost}P</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-[#7E9488]">
+                      {stats2v2.played} jugadas
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#F5C542]">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>Lectura actual del bot</span>
                 </div>
 
                 <p className="text-sm leading-relaxed text-[#CBD8D1]">

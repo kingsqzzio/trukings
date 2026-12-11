@@ -1,0 +1,28 @@
+{
+  "p_x648e8p": {
+    "userId": "p_x648e8p",
+    "userEmail": "p_x648e8p@local.preview",
+    "bluff_rate": 0.2,
+    "ley_tendency": 0.3,
+    "aggression_score": 0.45,
+    "query_trust": 0.8,
+    "hands_observed": 0,
+    "matches_played": 0,
+    "matches_won": 0,
+    "last_adaptation_note": "Perfil inicial calibrado: juego equilibrado esperando las primeras manos juntos.",
+    "updated_at": 1796950485201
+  },
+  "p_9ds58xe": {
+    "userId": "p_9ds58xe",
+    "userEmail": "p_9ds58xe@local.preview",
+    "bluff_rate": 0.2,
+    "ley_tendency": 0.3,
+    "aggression_score": 0.45,
+    "query_trust": 0.8,
+    "hands_observed": 0,
+    "matches_played": 0,
+    "matches_won": 0,
+    "last_adaptation_note": "Perfil inicial calibrado: juego equilibrado esperando las primeras manos juntos.",
+    "updated_at": 1796954240530
+  }
+}

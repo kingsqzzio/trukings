@@ -14,13 +14,17 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import io.qzz.kings.trukings.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +49,9 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isTrustedOriginLoaded: Boolean = false
 
+    @Volatile
+    private var cachedGoogleClientId: String? = null
+
     private val baseWebUrl: String by lazy {
         val raw = BuildConfig.WEB_APP_URL.trim()
         if (raw.endsWith("/")) raw else "$raw/"
@@ -59,6 +66,8 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        applySystemBarInsets()
+
         credentialManager = CredentialManager.create(this)
         binding.versionLabel.text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
@@ -66,10 +75,29 @@ class MainActivity : AppCompatActivity() {
         setupBackNavigation()
 
         binding.googleSignInButton.setOnClickListener {
-            signInWithGoogle(authorizedOnly = false)
+            signInWithGoogle()
+        }
+
+        binding.guestContinueButton.setOnClickListener {
+            currentIdToken = null
+            launchGameWebView()
         }
 
         showLoginReady(null)
+    }
+
+    private fun applySystemBarInsets() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
     }
 
     override fun onDestroy() {
@@ -91,24 +119,58 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun signInWithGoogle(authorizedOnly: Boolean) {
-        val serverClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim().ifEmpty {
-            "591008463481-trukings.apps.googleusercontent.com"
+    private suspend fun resolveGoogleWebClientId(): String {
+        val buildTime = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+        if (buildTime.isNotEmpty()) {
+            return buildTime
         }
+        cachedGoogleClientId?.takeIf { it.isNotEmpty() }?.let { return it }
 
+        return withContext(Dispatchers.IO) {
+            if (!baseWebUrl.startsWith("https://")) return@withContext ""
+            var conn: HttpURLConnection? = null
+            try {
+                val configUrl = "${baseWebUrl}api/public-config"
+                conn = (URL(configUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                if (conn.responseCode !in 200..299) {
+                    return@withContext ""
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val remoteId = JSONObject(body).optString("googleWebClientId", "").trim()
+                if (remoteId.isNotEmpty()) {
+                    cachedGoogleClientId = remoteId
+                }
+                remoteId
+            } catch (_: Exception) {
+                ""
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    private fun signInWithGoogle() {
         showStatus(getString(R.string.checking_session), loading = true)
 
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(authorizedOnly)
-            .setServerClientId(serverClientId)
-            .setAutoSelectEnabled(authorizedOnly)
-            .build()
-
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
         uiScope.launch {
+            val serverClientId = resolveGoogleWebClientId()
+            if (serverClientId.isBlank()) {
+                showLoginReady(getString(R.string.google_client_id_missing))
+                return@launch
+            }
+
+            // GetSignInWithGoogleOption explicitly opens the Android Gmail Account Picker sheet
+            val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(serverClientId)
+                .build()
+
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(signInWithGoogleOption)
+                .build()
+
             try {
                 val result = credentialManager.getCredential(
                     request = request,
@@ -121,11 +183,20 @@ class MainActivity : AppCompatActivity() {
                     val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
                     onGoogleIdTokenReady(googleCred.idToken)
                 } else {
-                    launchGameWebView()
+                    showLoginReady("No se recibió una credencial válida de Google.")
                 }
+            } catch (_: GetCredentialCancellationException) {
+                showLoginReady("Selección de cuenta cancelada.")
+            } catch (_: NoCredentialException) {
+                showLoginReady(
+                    "No se encontró ninguna cuenta Google disponible o el Client ID Web no coincide con la app."
+                )
+            } catch (e: GetCredentialException) {
+                showLoginReady(
+                    "No se pudo abrir el selector de cuentas Google (${e.errorMessage ?: e.type})."
+                )
             } catch (_: Exception) {
-                // If sign-in dialog is cancelled or unavailable, launch game WebView directly so user can play immediately
-                launchGameWebView()
+                showLoginReady("No se pudo iniciar sesión con Google. Intenta nuevamente.")
             }
         }
     }
@@ -140,6 +211,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (!synced) {
+                currentIdToken = null
                 showLoginReady("No se pudo validar la sesión con el servidor. Verifica tu conexión.")
                 return@launch
             }
@@ -263,6 +335,7 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = message
         binding.statusText.visibility = View.VISIBLE
         binding.googleSignInButton.isEnabled = !loading
+        binding.guestContinueButton.isEnabled = !loading
     }
 
     private fun showLoginReady(message: String?) {
@@ -270,6 +343,7 @@ class MainActivity : AppCompatActivity() {
         binding.webView.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
         binding.googleSignInButton.isEnabled = true
+        binding.guestContinueButton.isEnabled = true
         if (message.isNullOrBlank()) {
             binding.statusText.visibility = View.GONE
         } else {
@@ -312,8 +386,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
+                binding.webView.clearHistory()
                 binding.webView.loadUrl("about:blank")
-                showLoginReady("Sesión cerrada.")
+                showLoginReady("Sesión cerrada. Elige una cuenta para volver a entrar.")
             }
         }
     }

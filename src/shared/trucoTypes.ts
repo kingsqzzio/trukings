@@ -130,9 +130,16 @@ export interface PlayerSeat {
   folded: boolean;
 }
 
+export interface ModeStats {
+  played: number;
+  won: number;
+  lost: number;
+}
+
 export interface PartnerProfile {
   userId: string;
   userEmail: string;
+  display_name?: string;
   bluff_rate: number;      // 0..1
   ley_tendency: number;    // 0..1
   aggression_score: number;// 0..1
@@ -140,6 +147,9 @@ export interface PartnerProfile {
   hands_observed: number;
   matches_played: number;
   matches_won: number;
+  matches_lost?: number;
+  stats_1v1?: ModeStats;
+  stats_2v2?: ModeStats;
   last_adaptation_note: string;
   updated_at: number;
 }
