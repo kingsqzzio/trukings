@@ -26,7 +26,7 @@ val apkUpdateUrl =
 val googleWebClientId =
     (System.getenv("GOOGLE_WEB_CLIENT_ID")?.takeIf { it.isNotBlank() }
         ?: (project.findProperty("GOOGLE_WEB_CLIENT_ID") as String?)?.takeIf { it.isNotBlank() }
-        ?: "")
+        ?: "976480043021-b16viobhjrjsvrtbno66o5c8sjdjmb69.apps.googleusercontent.com")
 
 fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")

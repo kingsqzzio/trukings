@@ -36,6 +36,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
@@ -49,9 +51,6 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isTrustedOriginLoaded: Boolean = false
 
-    @Volatile
-    private var cachedGoogleClientId: String? = null
-
     private val baseWebUrl: String by lazy {
         val raw = BuildConfig.WEB_APP_URL.trim()
         if (raw.endsWith("/")) raw else "$raw/"
@@ -59,6 +58,10 @@ class MainActivity : AppCompatActivity() {
 
     private val allowedHost: String by lazy {
         Uri.parse(baseWebUrl).host.orEmpty()
+    }
+
+    private val googleWebClientId: String by lazy {
+        BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,58 +122,31 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private suspend fun resolveGoogleWebClientId(): String {
-        val buildTime = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
-        if (buildTime.isNotEmpty()) {
-            return buildTime
-        }
-        cachedGoogleClientId?.takeIf { it.isNotEmpty() }?.let { return it }
-
-        return withContext(Dispatchers.IO) {
-            if (!baseWebUrl.startsWith("https://")) return@withContext ""
-            var conn: HttpURLConnection? = null
-            try {
-                val configUrl = "${baseWebUrl}api/public-config"
-                conn = (URL(configUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                }
-                if (conn.responseCode !in 200..299) {
-                    return@withContext ""
-                }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val remoteId = JSONObject(body).optString("googleWebClientId", "").trim()
-                if (remoteId.isNotEmpty()) {
-                    cachedGoogleClientId = remoteId
-                }
-                remoteId
-            } catch (_: Exception) {
-                ""
-            } finally {
-                conn?.disconnect()
-            }
-        }
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     private fun signInWithGoogle() {
+        if (googleWebClientId.isBlank()) {
+            showLoginReady(getString(R.string.google_client_id_missing))
+            return
+        }
+
+        val rawNonce = UUID.randomUUID().toString()
+        val hashedNonce = sha256Hex(rawNonce)
+
         showStatus(getString(R.string.checking_session), loading = true)
 
+        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(googleWebClientId)
+            .setNonce(hashedNonce)
+            .build()
+
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInWithGoogleOption)
+            .build()
+
         uiScope.launch {
-            val serverClientId = resolveGoogleWebClientId()
-            if (serverClientId.isBlank()) {
-                showLoginReady(getString(R.string.google_client_id_missing))
-                return@launch
-            }
-
-            // GetSignInWithGoogleOption explicitly opens the Android Gmail Account Picker sheet
-            val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(serverClientId)
-                .build()
-
-            val request = GetCredentialRequest.Builder()
-                .addCredentialOption(signInWithGoogleOption)
-                .build()
-
             try {
                 val result = credentialManager.getCredential(
                     request = request,
@@ -181,38 +157,44 @@ class MainActivity : AppCompatActivity() {
                     credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
                 ) {
                     val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
-                    onGoogleIdTokenReady(googleCred.idToken)
+                    onGoogleIdTokenReady(googleCred.idToken, rawNonce)
                 } else {
                     showLoginReady("No se recibió una credencial válida de Google.")
                 }
             } catch (_: GetCredentialCancellationException) {
                 showLoginReady("Selección de cuenta cancelada.")
-            } catch (_: NoCredentialException) {
+            } catch (e: NoCredentialException) {
+                val detail = e.errorMessage?.toString().orEmpty()
                 showLoginReady(
-                    "No se encontró ninguna cuenta Google disponible o el Client ID Web no coincide con la app."
+                    "No se encontraron cuentas Gmail autorizadas para TruKings ($detail). " +
+                        "Verifica el cliente Android io.qzz.kings.trukings en Google Cloud (976480043021) " +
+                        "con SHA-1 51:D1:0D:40:54:A9:58:F2:82:FE:A7:88:87:49:F7:8B:8C:49:23:FF."
                 )
             } catch (e: GetCredentialException) {
+                val detail = e.errorMessage?.toString() ?: e.type
                 showLoginReady(
-                    "No se pudo abrir el selector de cuentas Google (${e.errorMessage ?: e.type})."
+                    "Google Play Services rechazó el inicio de sesión ($detail). " +
+                        "Verifica el cliente Android io.qzz.kings.trukings en Google Cloud (976480043021) " +
+                        "con SHA-1 51:D1:0D:40:54:A9:58:F2:82:FE:A7:88:87:49:F7:8B:8C:49:23:FF."
                 )
             } catch (_: Exception) {
-                showLoginReady("No se pudo iniciar sesión con Google. Intenta nuevamente.")
+                showLoginReady("Error inesperado al iniciar sesión con Google. Intenta nuevamente.")
             }
         }
     }
 
-    private fun onGoogleIdTokenReady(idToken: String) {
+    private fun onGoogleIdTokenReady(idToken: String, rawNonce: String) {
         currentIdToken = idToken
         showStatus("Recuperando perfil y preparando mesa…", loading = true)
 
         uiScope.launch {
             val synced = withContext(Dispatchers.IO) {
-                exchangeGoogleTokenWithServer(idToken)
+                exchangeGoogleTokenWithServer(idToken, rawNonce)
             }
 
             if (!synced) {
                 currentIdToken = null
-                showLoginReady("No se pudo validar la sesión con el servidor. Verifica tu conexión.")
+                showLoginReady("El servidor no pudo validar el token de Google. Intenta de nuevo.")
                 return@launch
             }
 
@@ -221,7 +203,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun exchangeGoogleTokenWithServer(idToken: String): Boolean {
+    private fun exchangeGoogleTokenWithServer(idToken: String, rawNonce: String): Boolean {
         if (!baseWebUrl.startsWith("https://")) return false
         var conn: HttpURLConnection? = null
         return try {
@@ -234,7 +216,8 @@ class MainActivity : AppCompatActivity() {
                 setRequestProperty("Authorization", "Bearer $idToken")
                 setRequestProperty("Content-Type", "application/json")
             }
-            conn.outputStream.use { it.write("{}".toByteArray()) }
+            val payload = JSONObject().put("nonce", rawNonce).toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             if (conn.responseCode !in 200..299) {
                 return false

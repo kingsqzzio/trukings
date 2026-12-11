@@ -30,6 +30,8 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
 const BASE_PATH = '/trukings';
+const DEFAULT_GOOGLE_WEB_CLIENT_ID =
+  '976480043021-b16viobhjrjsvrtbno66o5c8sjdjmb69.apps.googleusercontent.com';
 const SESSION_COOKIE_NAME = 'trukings_session';
 const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60; // 12 hours
 const SESSION_HMAC_KEY =
@@ -39,6 +41,7 @@ const SESSION_HMAC_KEY =
 
 interface CachedGoogleUser {
   user: KingsUser;
+  nonce?: string;
   expMs: number;
 }
 
@@ -128,20 +131,35 @@ function buildSessionCookieHeader(req: http.IncomingMessage, token: string, maxA
     'HttpOnly',
   ];
   if (isHttps) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
+    parts.push('Secure', 'SameSite=None');
   } else {
     parts.push('SameSite=Lax');
   }
   return parts.join('; ');
 }
 
-async function verifyGoogleIdToken(idToken: string): Promise<KingsUser | null> {
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+async function verifyGoogleIdToken(
+  idToken: string,
+  expectedRawNonce?: string
+): Promise<KingsUser | null> {
   const trimmed = idToken.trim();
   if (!trimmed || trimmed.length > 4096) return null;
 
+  const expectedHashedNonce =
+    expectedRawNonce && expectedRawNonce.trim().length > 0
+      ? sha256Hex(expectedRawNonce.trim())
+      : undefined;
+
   const cached = googleTokenCache.get(trimmed);
   if (cached && cached.expMs > Date.now()) {
-    return cached.user;
+    if (!expectedHashedNonce || cached.nonce === expectedHashedNonce) {
+      return cached.user;
+    }
+    return null;
   }
   if (cached) {
     googleTokenCache.delete(trimmed);
@@ -164,6 +182,7 @@ async function verifyGoogleIdToken(idToken: string): Promise<KingsUser | null> {
       name?: string;
       aud?: string;
       iss?: string;
+      nonce?: string;
       exp?: string | number;
     };
 
@@ -175,8 +194,13 @@ async function verifyGoogleIdToken(idToken: string): Promise<KingsUser | null> {
     const expSec = Number(payload.exp || 0);
     const expMs = Number.isFinite(expSec) && expSec > 0 ? expSec * 1000 : 0;
 
-    const expectedClientId = (process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
-    const audValid = !expectedClientId || payload.aud === expectedClientId;
+    const configuredClientId = (process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
+    const allowedAudiences = new Set<string>([DEFAULT_GOOGLE_WEB_CLIENT_ID]);
+    if (configuredClientId) {
+      allowedAudiences.add(configuredClientId);
+    }
+    const audValid = Boolean(payload.aud && allowedAudiences.has(payload.aud));
+    const nonceValid = !expectedHashedNonce || payload.nonce === expectedHashedNonce;
 
     if (
       !payload.sub ||
@@ -184,6 +208,7 @@ async function verifyGoogleIdToken(idToken: string): Promise<KingsUser | null> {
       !emailVerified ||
       !issValid ||
       !audValid ||
+      !nonceValid ||
       expMs <= Date.now()
     ) {
       return null;
@@ -199,6 +224,7 @@ async function verifyGoogleIdToken(idToken: string): Promise<KingsUser | null> {
 
     googleTokenCache.set(trimmed, {
       user,
+      nonce: payload.nonce,
       expMs: Math.min(expMs, Date.now() + 5 * 60_000),
     });
     return user;
@@ -285,7 +311,9 @@ async function startServer() {
 
   apiRouter.get('/public-config', (_req: Request, res: Response) => {
     res.json({
-      googleWebClientId: (process.env.GOOGLE_WEB_CLIENT_ID || '').trim(),
+      googleWebClientId: (
+        process.env.GOOGLE_WEB_CLIENT_ID || DEFAULT_GOOGLE_WEB_CLIENT_ID
+      ).trim(),
     });
   });
 
@@ -310,7 +338,10 @@ async function startServer() {
       return;
     }
 
-    const rawUser = await verifyGoogleIdToken(rawBearer);
+    const body = (req.body || {}) as { nonce?: unknown };
+    const rawNonce = typeof body?.nonce === 'string' ? body.nonce.trim() : undefined;
+
+    const rawUser = await verifyGoogleIdToken(rawBearer, rawNonce);
     if (!rawUser) {
       res.status(401).json({ authenticated: false, error: 'Token de Google inválido o expirado' });
       return;
