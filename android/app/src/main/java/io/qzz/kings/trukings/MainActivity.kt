@@ -69,10 +69,7 @@ class MainActivity : AppCompatActivity() {
             signInWithGoogle(authorizedOnly = false)
         }
 
-        val clientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim().ifEmpty {
-            "591008463481-trukings.apps.googleusercontent.com"
-        }
-        signInWithGoogle(authorizedOnly = true)
+        showLoginReady(null)
     }
 
     override fun onDestroy() {
