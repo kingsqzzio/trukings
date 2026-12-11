@@ -181,6 +181,7 @@ async function verifyGoogleIdToken(
       email_verified?: string | boolean;
       name?: string;
       aud?: string;
+      azp?: string;
       iss?: string;
       nonce?: string;
       exp?: string | number;
@@ -199,8 +200,15 @@ async function verifyGoogleIdToken(
     if (configuredClientId) {
       allowedAudiences.add(configuredClientId);
     }
-    const audValid = Boolean(payload.aud && allowedAudiences.has(payload.aud));
-    const nonceValid = !expectedHashedNonce || payload.nonce === expectedHashedNonce;
+    const audValid = Boolean(
+      (payload.aud && allowedAudiences.has(payload.aud)) ||
+      (payload.azp && allowedAudiences.has(payload.azp))
+    );
+    const nonceValid =
+      !payload.nonce ||
+      !expectedHashedNonce ||
+      payload.nonce === expectedHashedNonce ||
+      payload.nonce === expectedRawNonce;
 
     if (
       !payload.sub ||

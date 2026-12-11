@@ -133,13 +133,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val rawNonce = UUID.randomUUID().toString()
-        val hashedNonce = sha256Hex(rawNonce)
-
         showStatus(getString(R.string.checking_session), loading = true)
 
         val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(googleWebClientId)
-            .setNonce(hashedNonce)
             .build()
 
         val request = GetCredentialRequest.Builder()
@@ -157,7 +153,7 @@ class MainActivity : AppCompatActivity() {
                     credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
                 ) {
                     val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
-                    onGoogleIdTokenReady(googleCred.idToken, rawNonce)
+                    onGoogleIdTokenReady(googleCred.idToken)
                 } else {
                     showLoginReady("No se recibió una credencial válida de Google.")
                 }
@@ -183,18 +179,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun onGoogleIdTokenReady(idToken: String, rawNonce: String) {
+    private fun onGoogleIdTokenReady(idToken: String) {
         currentIdToken = idToken
         showStatus("Recuperando perfil y preparando mesa…", loading = true)
 
         uiScope.launch {
-            val synced = withContext(Dispatchers.IO) {
-                exchangeGoogleTokenWithServer(idToken, rawNonce)
+            val (synced, errorMsg) = withContext(Dispatchers.IO) {
+                exchangeGoogleTokenWithServer(idToken)
             }
 
             if (!synced) {
                 currentIdToken = null
-                showLoginReady("El servidor no pudo validar el token de Google. Intenta de nuevo.")
+                val userFeedback = if (!errorMsg.isNullOrBlank()) {
+                    "El servidor no pudo validar el token de Google: $errorMsg"
+                } else {
+                    "El servidor no pudo validar el token de Google. Intenta de nuevo."
+                }
+                showLoginReady(userFeedback)
                 return@launch
             }
 
@@ -203,24 +204,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun exchangeGoogleTokenWithServer(idToken: String, rawNonce: String): Boolean {
-        if (!baseWebUrl.startsWith("https://")) return false
+    private fun exchangeGoogleTokenWithServer(idToken: String): Pair<Boolean, String?> {
+        if (!baseWebUrl.startsWith("https://")) return Pair(false, "URL no segura")
         var conn: HttpURLConnection? = null
         return try {
             val authEndpoint = "${baseWebUrl}api/auth/google"
             conn = (URL(authEndpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 10000
-                readTimeout = 10000
+                connectTimeout = 12000
+                readTimeout = 12000
                 doOutput = true
                 setRequestProperty("Authorization", "Bearer $idToken")
                 setRequestProperty("Content-Type", "application/json")
             }
-            val payload = JSONObject().put("nonce", rawNonce).toString()
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
 
             if (conn.responseCode !in 200..299) {
-                return false
+                val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                val msg = try {
+                    JSONObject(errText).optString("error", "Código HTTP ${conn.responseCode}")
+                } catch (_: Exception) {
+                    "Código HTTP ${conn.responseCode}"
+                }
+                return Pair(false, msg)
             }
 
             val cookieManager = CookieManager.getInstance()
@@ -233,9 +239,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             cookieManager.flush()
-            true
-        } catch (_: Exception) {
-            false
+            Pair(true, null)
+        } catch (e: Exception) {
+            Pair(false, e.localizedMessage ?: "Fallo de conexión")
         } finally {
             conn?.disconnect()
         }
