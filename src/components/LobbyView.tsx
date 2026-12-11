@@ -114,9 +114,30 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           >
             IA Compañero
           </button>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300 hover:text-rose-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Cerrar sesión</span>
+            </button>
+          )}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Cerrar sesión"
+              className="md:hidden inline-flex items-center gap-1 rounded-lg border border-red-400/35 bg-red-500/15 px-2.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Salir</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onCreateRoom('2v2', true, true)}
@@ -194,7 +215,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     <span>
                       Conectado como <strong className="text-[#F7F4EC]">{user.name}</strong>
                     </span>
-                    {isAndroidOrGoogleSession && onLogout && (
+                    {onLogout && (
                       <button
                         type="button"
                         onClick={onLogout}

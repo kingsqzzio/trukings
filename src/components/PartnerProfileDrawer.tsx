@@ -151,7 +151,7 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
             />
           </div>
 
-          {isGoogleOrApk && (
+          {(Boolean(nativeBridge) || Boolean(onLogout)) && (
             <div className="mt-6 rounded-xl border border-white/15 bg-[#0A1E14] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 text-xs text-[#BAC8C0]">
                 <span className="truncate">
