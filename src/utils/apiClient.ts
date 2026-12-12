@@ -83,6 +83,8 @@ export function clearActiveRoomCode() {
   }
 }
 
+import { getLinkedEmail } from './firebase';
+
 function authHeaders(): Record<string, string> {
   const { clientId, clientName } = getOrCreateClientIdentity();
   const headers: Record<string, string> = {
@@ -90,6 +92,10 @@ function authHeaders(): Record<string, string> {
     'x-client-id': clientId,
     'x-client-name': clientName,
   };
+  const linked = getLinkedEmail();
+  if (linked) {
+    headers['x-linked-email'] = linked;
+  }
   const nativeToken = getNativeGoogleIdToken();
   if (nativeToken) {
     headers.Authorization = `Bearer ${nativeToken}`;
@@ -332,6 +338,10 @@ export function buildRoomWebSocketUrl(roomIdOrCode: string, forceDirect = false)
     clientId,
     clientName,
   });
+  const linked = getLinkedEmail();
+  if (linked) {
+    params.set('clientEmail', linked);
+  }
   return `${proto}//${host}${BASE_PATH}/ws?${params.toString()}`;
 }
 
@@ -349,6 +359,10 @@ export function buildLobbyWebSocketUrl(forceDirect = false): string {
     clientId,
     clientName,
   });
+  const linked = getLinkedEmail();
+  if (linked) {
+    params.set('clientEmail', linked);
+  }
   return `${proto}//${host}${BASE_PATH}/ws?${params.toString()}`;
 }
 

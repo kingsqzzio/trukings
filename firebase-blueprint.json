@@ -23,6 +23,10 @@
     }
   },
   "firestore": {
+    "user_data/{emailDoc}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/PartnerProfile" },
+      "description": "User partner profile and match statistics keyed by canonical email"
+    },
     "partner_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/PartnerProfile" },
       "description": "User partner profiles and match statistics keyed by user ID"

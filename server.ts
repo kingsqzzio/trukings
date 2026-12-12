@@ -241,7 +241,12 @@ async function verifyGoogleIdToken(
   }
 }
 
-function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, queryUserName?: string): KingsUser {
+function extractKingsUser(
+  req: http.IncomingMessage,
+  queryUserId?: string,
+  queryUserName?: string,
+  queryUserEmail?: string
+): KingsUser {
   const headerId = req.headers['x-kings-user-id'];
   const headerEmail = req.headers['x-kings-user-email'];
   const headerRole = req.headers['x-kings-user-role'];
@@ -271,6 +276,13 @@ function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, query
     }
   }
 
+  // Client linked canonical email (matching ChronoTask model)
+  const rawLinkedHeader = req.headers['x-linked-email'];
+  const rawLinkedEmail =
+    (typeof rawLinkedHeader === 'string' && rawLinkedHeader.trim().toLowerCase()) ||
+    (queryUserEmail && queryUserEmail.trim().toLowerCase()) ||
+    undefined;
+
   // Fallback for local / preview environments without Kings Hub proxy headers
   const clientId =
     (typeof req.headers['x-client-id'] === 'string' && req.headers['x-client-id'].trim()) ||
@@ -279,11 +291,11 @@ function extractKingsUser(req: http.IncomingMessage, queryUserId?: string, query
   const cleanName =
     (typeof req.headers['x-client-name'] === 'string' && req.headers['x-client-name'].trim()) ||
     (queryUserName && queryUserName.trim()) ||
-    'Jugador Local';
+    (rawLinkedEmail ? rawLinkedEmail.split('@')[0] : 'Jugador Local');
 
   return {
-    id: clientId,
-    email: `${clientId}@local.preview`,
+    id: rawLinkedEmail ? `email_${rawLinkedEmail.replace(/[^a-zA-Z0-9_]/g, '_')}` : clientId,
+    email: rawLinkedEmail || `${clientId}@local.preview`,
     name: cleanName,
     role: 'member',
     isPremium: true,
@@ -548,7 +560,8 @@ async function startServer() {
     const roomId = parsedUrl.searchParams.get('roomId') || '';
     const qUserId = parsedUrl.searchParams.get('clientId') || undefined;
     const qUserName = parsedUrl.searchParams.get('clientName') || undefined;
-    const user = withSavedDisplayName(extractKingsUser(request, qUserId, qUserName));
+    const qUserEmail = parsedUrl.searchParams.get('clientEmail') || undefined;
+    const user = withSavedDisplayName(extractKingsUser(request, qUserId, qUserName, qUserEmail));
 
     const room = attachSocket(roomId, user, ws);
     if (!room) {

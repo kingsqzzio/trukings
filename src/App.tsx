@@ -27,7 +27,15 @@ import {
   verifySession,
 } from './utils/apiClient';
 import { soundFx } from './utils/soundFx';
-import { saveProfileToFirestore } from './utils/firebase';
+import {
+  clearLinkedEmail,
+  fetchProfileFromFirestore,
+  getLinkedEmail,
+  getRememberedEmails,
+  saveProfileToFirestore,
+  setLinkedEmail,
+  subscribeToProfileFromFirestore,
+} from './utils/firebase';
 
 export default function App() {
   const [user, setUser] = useState<KingsUser | null>(null);
@@ -42,6 +50,9 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [linkedEmail, setLinkedEmailState] = useState<string | null>(() => getLinkedEmail());
+  const [rememberedEmails, setRememberedEmailsState] = useState<string[]>(() => getRememberedEmails());
 
   const wsRef = useRef<WebSocket | null>(null);
   const lobbyWsRef = useRef<WebSocket | null>(null);
@@ -277,9 +288,33 @@ export default function App() {
         if (!mounted) return;
         setUser(u);
         setProfile(p);
-        if (p) {
+
+        // Kings Hub delegated auth automatically provides user.email
+        if (u.email && u.email.includes('@') && !u.email.endsWith('@local.preview')) {
+          setLinkedEmail(u.email);
+          setLinkedEmailState(u.email);
+          setRememberedEmailsState(getRememberedEmails());
+        }
+
+        // Recover existing cloud profile from user_data/<email>/profile/main if linked
+        const targetEmail =
+          getLinkedEmail() ||
+          (u.email && u.email.includes('@') && !u.email.endsWith('@local.preview') ? u.email : null);
+
+        if (targetEmail) {
+          fetchProfileFromFirestore(targetEmail)
+            .then((cloudP) => {
+              if (cloudP && mounted) {
+                setProfile(cloudP);
+              } else if (p) {
+                saveProfileToFirestore(p, targetEmail).catch(() => {});
+              }
+            })
+            .catch(() => {});
+        } else if (p) {
           saveProfileToFirestore(p).catch(() => {});
         }
+
         loadRooms();
 
         const params = new URLSearchParams(window.location.search);
@@ -296,7 +331,6 @@ export default function App() {
           });
         }
       })
-
       .catch(() => {
         if (!mounted) return;
         setUser({
@@ -312,6 +346,22 @@ export default function App() {
       mounted = false;
     };
   }, [loadRooms, connectToRoom]);
+
+  // Bidirectional real-time Firestore sync on user_data/<email>/profile/main (ChronoTask architecture)
+  useEffect(() => {
+    if (!linkedEmail) return;
+    const unsubscribe = subscribeToProfileFromFirestore(linkedEmail, (cloudProfile) => {
+      setProfile((prev) => {
+        if (!prev || (cloudProfile.updated_at && cloudProfile.updated_at > (prev.updated_at || 0))) {
+          return { ...prev, ...cloudProfile };
+        }
+        return prev;
+      });
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [linkedEmail]);
 
   // Real-time WebSocket subscription for Lobby open rooms
   useEffect(() => {
@@ -538,9 +588,50 @@ export default function App() {
     }
   };
 
+  const handleLinkEmail = async (email: string) => {
+    const canonical = setLinkedEmail(email);
+    if (!canonical) return;
+    setLinkedEmailState(canonical);
+    setRememberedEmailsState(getRememberedEmails());
+    setUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            email: canonical,
+            name:
+              prev.name === 'Jugador' || prev.name.includes('@')
+                ? canonical.split('@')[0]
+                : prev.name,
+          }
+        : prev
+    );
+
+    try {
+      const cloudP = await fetchProfileFromFirestore(canonical);
+      if (cloudP) {
+        setProfile(cloudP);
+        showError(`¡Cuenta vinculada con ${canonical}! Perfil recuperado de Firestore.`);
+      } else if (profile) {
+        await saveProfileToFirestore(profile, canonical);
+        showError(`¡Cuenta vinculada con ${canonical}! Sincronización en la nube activa.`);
+      }
+    } catch {
+      showError(`Cuenta vinculada con ${canonical}.`);
+    }
+    loadRooms();
+  };
+
+  const handleUnlinkEmail = () => {
+    clearLinkedEmail();
+    setLinkedEmailState(null);
+    showError('Cuenta desvinculada de Firestore.');
+  };
+
   const handleLogout = async () => {
     closeSocket();
     clearActiveRoomCode();
+    clearLinkedEmail();
+    setLinkedEmailState(null);
     prevStateRef.current = null;
     setGameState(null);
     setActiveRoom(null);
@@ -601,6 +692,7 @@ export default function App() {
             onOpenProfile={() => setProfileOpen(true)}
             onSaveDisplayName={handleSaveDisplayName}
             onLogout={handleLogout}
+            linkedEmail={linkedEmail}
           />
         </>
       )}
@@ -614,6 +706,10 @@ export default function App() {
         onClose={() => setProfileOpen(false)}
         onReset={handleResetProfile}
         onLogout={handleLogout}
+        onLinkEmail={handleLinkEmail}
+        onUnlinkEmail={handleUnlinkEmail}
+        linkedEmail={linkedEmail}
+        rememberedEmails={rememberedEmails}
       />
     </>
   );

@@ -5,12 +5,12 @@ service cloud.firestore {
       allow read: if true;
     }
 
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
     function isValidId(id) {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDoc(email) {
+      return email is string && email.size() <= 128 && email.size() >= 3 && email.matches('^[a-zA-Z0-9_.+\\-]+@[a-zA-Z0-9.\\-]+$');
     }
 
     function isSignedIn() {
@@ -19,10 +19,9 @@ service cloud.firestore {
 
     function isValidPartnerProfile(data) {
       return data.keys().hasAll(['userId', 'userEmail', 'bluff_rate', 'ley_tendency', 'aggression_score', 'query_trust', 'hands_observed', 'matches_played', 'matches_won', 'updated_at']) &&
-             data.keys().hasOnly(['userId', 'userEmail', 'display_name', 'bluff_rate', 'ley_tendency', 'aggression_score', 'query_trust', 'hands_observed', 'matches_played', 'matches_won', 'matches_lost', 'stats_1v1', 'stats_2v2', 'last_adaptation_note', 'updated_at']) &&
              data.userId is string && data.userId.size() <= 128 &&
              data.userEmail is string && data.userEmail.size() <= 128 &&
-             (!data.keys().hasAll(['display_name']) || (data.display_name is string && data.display_name.size() <= 22)) &&
+             (!data.keys().hasAll(['display_name']) || (data.display_name is string && data.display_name.size() <= 32)) &&
              data.bluff_rate is number &&
              data.ley_tendency is number &&
              data.aggression_score is number &&
@@ -31,15 +30,26 @@ service cloud.firestore {
              data.matches_played is number &&
              data.matches_won is number &&
              (!data.keys().hasAll(['matches_lost']) || data.matches_lost is number) &&
-             data.last_adaptation_note is string && data.last_adaptation_note.size() <= 500 &&
              data.updated_at is number;
     }
 
+    match /user_data/{emailDoc} {
+      allow read, write: if isValidEmailDoc(emailDoc);
+
+      match /{allChildren=**} {
+        allow read, write: if isValidEmailDoc(emailDoc);
+      }
+    }
+
     match /partner_profiles/{profileId} {
-      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.userEmail == request.auth.token.email);
-      allow create: if isSignedIn() && isValidId(profileId) && isValidPartnerProfile(request.resource.data) && (request.resource.data.userId == request.auth.uid);
-      allow update: if isSignedIn() && isValidId(profileId) && isValidPartnerProfile(request.resource.data) && (resource.data.userId == request.auth.uid) && (request.resource.data.userId == resource.data.userId);
+      allow get, list: if (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.userEmail == request.auth.token.email)) || isValidId(profileId);
+      allow create, update: if isValidId(profileId) && isValidPartnerProfile(request.resource.data);
       allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
+

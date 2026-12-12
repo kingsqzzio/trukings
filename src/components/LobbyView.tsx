@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, Bot, Check, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Bot, Check, Cloud, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
 import type { GameMode, KingsUser, PartnerProfile, RoomSummary } from '../shared/trucoTypes';
 import { type ActiveRoomInfo, setLocalPlayerName } from '../utils/apiClient';
 import { SpanishCard } from './SpanishCard';
@@ -17,6 +17,7 @@ interface LobbyViewProps {
   onOpenProfile: () => void;
   onSaveDisplayName: (name: string) => Promise<boolean>;
   onLogout?: () => void;
+  linkedEmail?: string | null;
 }
 
 
@@ -33,6 +34,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onOpenProfile,
   onSaveDisplayName,
   onLogout,
+  linkedEmail,
 }) => {
   const [selectedMode, setSelectedMode] = useState<GameMode>('2v2');
   const [roomCodeInput, setRoomCodeInput] = useState('');
@@ -113,6 +115,21 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             className="hover:text-[#F5C542] transition-colors whitespace-nowrap shrink-0"
           >
             IA Compañero
+          </button>
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            title={linkedEmail ? `Sincronizado con ${linkedEmail}` : 'Vincular correo para sincronizar con la nube'}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors shrink-0 ${
+              linkedEmail
+                ? 'bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/25'
+                : 'bg-white/5 border border-white/10 text-[#BAC8C0] hover:text-[#F5C542]'
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5" />
+            <span className="truncate max-w-[130px]">
+              {linkedEmail ? linkedEmail.split('@')[0] : 'Sincronizar nube'}
+            </span>
           </button>
           {onLogout && (
             <button
