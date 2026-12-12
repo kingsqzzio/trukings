@@ -36,13 +36,13 @@ object AppUpdater {
 
     suspend fun checkAndPromptUpdate(
         activity: AppCompatActivity,
-        idToken: String,
+        idToken: String?,
         silentIfUpToDate: Boolean = true,
     ) {
         val updateEndpoint = BuildConfig.APK_UPDATE_URL.trim()
         if (!updateEndpoint.startsWith("https://")) return
 
-        val release = withContext(Dispatchers.IO) {
+        val (release, unauthorized) = withContext(Dispatchers.IO) {
             fetchLatestRelease(updateEndpoint, idToken)
         }
 
@@ -50,11 +50,12 @@ object AppUpdater {
 
         if (release == null) {
             if (!silentIfUpToDate) {
-                Toast.makeText(
-                    activity,
-                    "No se pudo verificar si hay actualizaciones ahora.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val msg = if (unauthorized) {
+                    "Inicia sesión con Google para buscar y descargar actualizaciones del repositorio."
+                } else {
+                    "No se pudo verificar si hay actualizaciones ahora."
+                }
+                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
             }
             return
         }
@@ -80,29 +81,37 @@ object AppUpdater {
         }
     }
 
-    private fun fetchLatestRelease(endpoint: String, idToken: String): ReleaseInfo? {
+    private fun fetchLatestRelease(endpoint: String, idToken: String?): Pair<ReleaseInfo?, Boolean> {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
-                setRequestProperty("Authorization", "Bearer $idToken")
+                if (!idToken.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer $idToken")
+                }
                 setRequestProperty("Accept", "application/json")
             }
-            if (conn.responseCode !in 200..299) return null
+            if (conn.responseCode == 401) {
+                return Pair(null, true)
+            }
+            if (conn.responseCode !in 200..299) return Pair(null, false)
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val versionCode = json.optInt("version_code", 0)
             val versionName = json.optString("version_name", "1.0.$versionCode")
             val apkUrl = json.optString("apk_url", "").trim()
             if (versionCode <= 0 || !apkUrl.startsWith("https://")) {
-                null
+                Pair(null, false)
             } else {
-                ReleaseInfo(versionCode = versionCode, versionName = versionName, apkUrl = apkUrl)
+                Pair(
+                    ReleaseInfo(versionCode = versionCode, versionName = versionName, apkUrl = apkUrl),
+                    false
+                )
             }
         } catch (_: Exception) {
-            null
+            Pair(null, false)
         } finally {
             conn?.disconnect()
         }
@@ -111,7 +120,7 @@ object AppUpdater {
     private fun startAuthorizedDownload(
         activity: AppCompatActivity,
         release: ReleaseInfo,
-        idToken: String,
+        idToken: String?,
     ) {
         val targetFile = File(
             activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
@@ -125,7 +134,11 @@ object AppUpdater {
         val request = DownloadManager.Request(Uri.parse(release.apkUrl))
             .setTitle("TruKings ${release.versionName}")
             .setDescription("Descargando actualización...")
-            .addRequestHeader("Authorization", "Bearer $idToken")
+            .apply {
+                if (!idToken.isNullOrBlank()) {
+                    addRequestHeader("Authorization", "Bearer $idToken")
+                }
+            }
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(
                 activity,

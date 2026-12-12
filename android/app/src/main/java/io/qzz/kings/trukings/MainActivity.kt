@@ -38,6 +38,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
+import android.widget.Toast
 
 class MainActivity : AppCompatActivity() {
 
@@ -86,7 +87,31 @@ class MainActivity : AppCompatActivity() {
             launchGameWebView()
         }
 
+        binding.checkUpdatesButton.setOnClickListener {
+            Toast.makeText(this, "Buscando actualizaciones…", Toast.LENGTH_SHORT).show()
+            uiScope.launch {
+                AppUpdater.checkAndPromptUpdate(
+                    this@MainActivity,
+                    currentIdToken,
+                    silentIfUpToDate = false
+                )
+            }
+        }
+
         showLoginReady(null)
+
+        // Automatic update check once on app launch (silent if already up-to-date)
+        checkUpdatesOnStartup()
+    }
+
+    private fun checkUpdatesOnStartup() {
+        uiScope.launch {
+            AppUpdater.checkAndPromptUpdate(
+                this@MainActivity,
+                currentIdToken,
+                silentIfUpToDate = true
+            )
+        }
     }
 
     private fun applySystemBarInsets() {
@@ -354,11 +379,10 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun checkForUpdates() {
-            val token = currentIdToken ?: return
             uiScope.launch {
                 AppUpdater.checkAndPromptUpdate(
                     this@MainActivity,
-                    token,
+                    currentIdToken,
                     silentIfUpToDate = false
                 )
             }

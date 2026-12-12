@@ -1,0 +1,31 @@
+{
+  "entities": {
+    "PartnerProfile": {
+      "title": "PartnerProfile",
+      "description": "Adaptive AI partner profile and match statistics per user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 128 },
+        "display_name": { "type": "string", "maxLength": 22 },
+        "bluff_rate": { "type": "number" },
+        "ley_tendency": { "type": "number" },
+        "aggression_score": { "type": "number" },
+        "query_trust": { "type": "number" },
+        "hands_observed": { "type": "number" },
+        "matches_played": { "type": "number" },
+        "matches_won": { "type": "number" },
+        "matches_lost": { "type": "number" },
+        "last_adaptation_note": { "type": "string", "maxLength": 500 },
+        "updated_at": { "type": "number" }
+      },
+      "required": ["userId", "userEmail", "bluff_rate", "ley_tendency", "aggression_score", "query_trust", "hands_observed", "matches_played", "matches_won", "updated_at"]
+    }
+  },
+  "firestore": {
+    "partner_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PartnerProfile" },
+      "description": "User partner profiles and match statistics keyed by user ID"
+    }
+  }
+}
