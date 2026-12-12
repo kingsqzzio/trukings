@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.util.Base64
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -22,29 +23,60 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import io.qzz.kings.trukings.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var credentialManager: CredentialManager
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    @Volatile
+    private var currentIdToken: String? = null
+
+    @Volatile
+    private var isTrustedOriginLoaded: Boolean = false
 
     private var currentTargetUrl: String = ""
     private var hasCompletedInitialLoad: Boolean = false
     private var mainFrameLoadFailed: Boolean = false
 
-    private val primaryHubUrl: String by lazy {
+    private val kingsHubUrl: String by lazy {
         val raw = BuildConfig.WEB_APP_URL.trim()
         val resolved = if (raw.isNotBlank()) raw else "https://kings.qzz.io/trukings/"
         if (resolved.endsWith("/")) resolved else "$resolved/"
     }
 
     private val directRenderUrl = "https://trukings.onrender.com/trukings/"
+    private val guestRenderUrl = "https://trukings.onrender.com/trukings/?guest=1"
+    private val kingsHubLoginUrl = "https://kings.qzz.io/login?redirect=%2Ftrukings%2F"
+
+    private val supabaseUrl = "https://msleoaqoyydmzldaswmp.supabase.co"
+    private val supabaseAnonKey =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zbGVvYXFveXlkbXpsZGFzd21wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUxMDQ2NzksImV4cCI6MjExMDY4MDY3OX0.wzxIwHJdfpfnRj7wOXNo4e4z-yo5LKlHfoI1AfgrnKM"
+    private val supabaseCookieName = "sb-msleoaqoyydmzldaswmp-auth-token"
+
+    private val googleWebClientId: String by lazy {
+        BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,19 +85,33 @@ class MainActivity : AppCompatActivity() {
 
         applySystemBarInsets()
 
-        val verText = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-        binding.versionLabel.text = verText
-        binding.loadingVersionLabel.text = verText
+        credentialManager = CredentialManager.create(this)
+        binding.versionLabel.text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
         configureWebView()
         setupBackNavigation()
 
-        binding.retryHubButton.setOnClickListener {
-            loadUrlIntoWebView(primaryHubUrl)
+        binding.googleSignInButton.setOnClickListener {
+            signInWithGoogle()
         }
 
-        binding.fallbackDirectButton.setOnClickListener {
-            loadUrlIntoWebView(directRenderUrl)
+        binding.guestContinueButton.setOnClickListener {
+            currentIdToken = null
+            loadUrlIntoWebView(guestRenderUrl, "Entrando en modo invitado…")
+        }
+
+        binding.hubEmailLoginButton.setOnClickListener {
+            currentIdToken = null
+            loadUrlIntoWebView(kingsHubLoginUrl, "Abriendo Kings Hub…")
+        }
+
+        binding.retryButton.setOnClickListener {
+            val target = if (currentTargetUrl.isNotBlank()) currentTargetUrl else kingsHubUrl
+            loadUrlIntoWebView(target, "Reintentando conexión…")
+        }
+
+        binding.backToMenuButton.setOnClickListener {
+            showLoginReady(null)
         }
 
         binding.checkUpdatesButton.setOnClickListener {
@@ -73,14 +119,18 @@ class MainActivity : AppCompatActivity() {
             uiScope.launch {
                 AppUpdater.checkAndPromptUpdate(
                     this@MainActivity,
-                    idToken = null,
+                    currentIdToken,
                     silentIfUpToDate = false
                 )
             }
         }
 
-        // Open Kings Hub TruKings directly so APK matches the Web experience
-        loadUrlIntoWebView(primaryHubUrl)
+        // If user already has an active Kings Hub session cookie, open Kings Hub TruKings directly
+        if (hasActiveKingsHubCookie()) {
+            loadUrlIntoWebView(kingsHubUrl, "Conectando con Kings Hub…")
+        } else {
+            showLoginReady(null)
+        }
 
         // Automatic update check once on app launch (silent if already up-to-date)
         checkUpdatesOnStartup()
@@ -94,11 +144,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun hasActiveKingsHubCookie(): Boolean {
+        return try {
+            val cookies = CookieManager.getInstance().getCookie("https://kings.qzz.io").orEmpty()
+            cookies.contains(supabaseCookieName)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun checkUpdatesOnStartup() {
         uiScope.launch {
             AppUpdater.checkAndPromptUpdate(
                 this@MainActivity,
-                idToken = null,
+                currentIdToken,
                 silentIfUpToDate = true
             )
         }
@@ -127,8 +186,13 @@ class MainActivity : AppCompatActivity() {
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.errorContainer.visibility == View.GONE && binding.webView.canGoBack()) {
+                if (binding.webView.visibility == View.VISIBLE &&
+                    binding.errorContainer.visibility == View.GONE &&
+                    binding.webView.canGoBack()
+                ) {
                     binding.webView.goBack()
+                } else if (binding.webView.visibility == View.VISIBLE || binding.errorContainer.visibility == View.VISIBLE) {
+                    showLoginReady(null)
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -137,17 +201,214 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun isInAppAuthOrGameHost(host: String): Boolean {
-        val h = host.lowercase()
-        return h == "kings.qzz.io" ||
-            h.endsWith(".qzz.io") ||
-            h == "trukings.onrender.com" ||
-            h.endsWith(".supabase.co") ||
-            h == "accounts.google.com" ||
-            h.endsWith(".google.com") ||
-            h.endsWith(".gstatic.com") ||
-            h.endsWith(".googleusercontent.com") ||
-            h.endsWith(".googleapis.com")
+    private fun signInWithGoogle() {
+        if (googleWebClientId.isBlank()) {
+            showLoginReady(getString(R.string.google_client_id_missing))
+            return
+        }
+
+        showStatus(getString(R.string.checking_session), loading = true)
+
+        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(googleWebClientId)
+            .build()
+
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInWithGoogleOption)
+            .build()
+
+        uiScope.launch {
+            try {
+                val result = credentialManager.getCredential(
+                    request = request,
+                    context = this@MainActivity
+                )
+                val credential = result.credential
+                if (credential is CustomCredential &&
+                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                    val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                    onGoogleIdTokenReady(googleCred.idToken)
+                } else {
+                    showLoginReady("No se recibió una credencial válida de Google.")
+                }
+            } catch (_: GetCredentialCancellationException) {
+                showLoginReady("Selección de cuenta cancelada.")
+            } catch (e: NoCredentialException) {
+                val detail = e.errorMessage?.toString().orEmpty()
+                showLoginReady(
+                    "No se encontraron cuentas Google en el dispositivo ($detail). " +
+                        "Puedes entrar como invitado o con tu correo de Kings Hub."
+                )
+            } catch (e: GetCredentialException) {
+                val detail = e.errorMessage?.toString() ?: e.type
+                showLoginReady(
+                    "No se pudo abrir el selector de Google ($detail). " +
+                        "Intenta de nuevo o entra con tu correo de Kings Hub."
+                )
+            } catch (_: Exception) {
+                showLoginReady("Error inesperado al iniciar sesión con Google. Intenta nuevamente.")
+            }
+        }
+    }
+
+    private fun onGoogleIdTokenReady(idToken: String) {
+        currentIdToken = idToken
+        showStatus("Conectando tu cuenta con Kings Hub…", loading = true)
+
+        uiScope.launch {
+            val (hubSynced, hubError) = withContext(Dispatchers.IO) {
+                exchangeGoogleTokenWithKingsHubSupabase(idToken)
+            }
+
+            if (hubSynced) {
+                loadUrlIntoWebView(kingsHubUrl, "Abriendo TruKings en Kings Hub…")
+                AppUpdater.checkAndPromptUpdate(this@MainActivity, idToken, silentIfUpToDate = true)
+                return@launch
+            }
+
+            // Fallback: authenticate directly against TruKings Render backend
+            showStatus("Conectando con servidor TruKings…", loading = true)
+            val (renderSynced, renderError) = withContext(Dispatchers.IO) {
+                exchangeGoogleTokenWithTruKingsServer(idToken)
+            }
+
+            if (renderSynced) {
+                loadUrlIntoWebView(directRenderUrl, "Abriendo mesa de TruKings…")
+                AppUpdater.checkAndPromptUpdate(this@MainActivity, idToken, silentIfUpToDate = true)
+                return@launch
+            }
+
+            currentIdToken = null
+            val detail = hubError ?: renderError ?: "No se pudo validar el token de Google."
+            showLoginReady("No se pudo iniciar sesión con Google: $detail")
+        }
+    }
+
+    private fun exchangeGoogleTokenWithKingsHubSupabase(idToken: String): Pair<Boolean, String?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val endpoint = "$supabaseUrl/auth/v1/token?grant_type=id_token"
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 10000
+                doOutput = true
+                setRequestProperty("apikey", supabaseAnonKey)
+                setRequestProperty("Authorization", "Bearer $supabaseAnonKey")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("provider", "google")
+                put("id_token", idToken)
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+
+            if (conn.responseCode !in 200..299) {
+                val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                val msg = try {
+                    val j = JSONObject(errText)
+                    j.optString("error_description").ifBlank { j.optString("msg", "HTTP ${conn.responseCode}") }
+                } catch (_: Exception) {
+                    "HTTP ${conn.responseCode}"
+                }
+                return Pair(false, msg)
+            }
+
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            if (!body.contains("access_token")) {
+                return Pair(false, "Respuesta sin token de sesión")
+            }
+
+            writeSupabaseSsrCookie(body)
+            Pair(true, null)
+        } catch (e: Exception) {
+            Pair(false, e.localizedMessage ?: "Error de red")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun writeSupabaseSsrCookie(sessionJson: String) {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        val origins = listOf("https://kings.qzz.io", "https://kings.qzz.io/")
+
+        // Clear any previous chunked or unchunked Supabase SSR cookies
+        for (origin in origins) {
+            cookieManager.setCookie(origin, "$supabaseCookieName=; Path=/; Max-Age=0; Secure; SameSite=Lax")
+            for (i in 0..9) {
+                cookieManager.setCookie(origin, "$supabaseCookieName.$i=; Path=/; Max-Age=0; Secure; SameSite=Lax")
+            }
+        }
+
+        val b64 = Base64.encodeToString(
+            sessionJson.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        val encodedValue = "base64-$b64"
+        val chunkLimit = 3180
+
+        if (encodedValue.length <= chunkLimit) {
+            for (origin in origins) {
+                cookieManager.setCookie(
+                    origin,
+                    "$supabaseCookieName=$encodedValue; Path=/; Max-Age=34560000; Secure; SameSite=Lax"
+                )
+            }
+        } else {
+            val chunks = encodedValue.chunked(chunkLimit)
+            for (origin in origins) {
+                for ((idx, chunk) in chunks.withIndex()) {
+                    cookieManager.setCookie(
+                        origin,
+                        "$supabaseCookieName.$idx=$chunk; Path=/; Max-Age=34560000; Secure; SameSite=Lax"
+                    )
+                }
+            }
+        }
+        cookieManager.flush()
+    }
+
+    private fun exchangeGoogleTokenWithTruKingsServer(idToken: String): Pair<Boolean, String?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val authEndpoint = "${directRenderUrl}api/auth/google"
+            conn = (URL(authEndpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 25000
+                readTimeout = 25000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $idToken")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+
+            if (conn.responseCode !in 200..299) {
+                val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                val msg = try {
+                    JSONObject(errText).optString("error", "Código HTTP ${conn.responseCode}")
+                } catch (_: Exception) {
+                    "Código HTTP ${conn.responseCode}"
+                }
+                return Pair(false, msg)
+            }
+
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            for ((headerName, values) in conn.headerFields) {
+                if (headerName != null && headerName.equals("Set-Cookie", ignoreCase = true)) {
+                    for (cookie in values) {
+                        cookieManager.setCookie(directRenderUrl, cookie)
+                    }
+                }
+            }
+            cookieManager.flush()
+            Pair(true, null)
+        } catch (e: Exception) {
+            Pair(false, e.localizedMessage ?: "Fallo de conexión")
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun isTruKingsBridgeTrusted(url: String?): Boolean {
@@ -160,6 +421,23 @@ class MainActivity : AppCompatActivity() {
                 host.endsWith(".qzz.io") ||
                 host == "trukings.onrender.com"
             )
+    }
+
+    private fun isInAppUrl(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "https") return false
+        val host = uri.host?.lowercase().orEmpty()
+        return host == "kings.qzz.io" ||
+            host.endsWith(".qzz.io") ||
+            host == "trukings.onrender.com" ||
+            host.endsWith(".supabase.co")
+    }
+
+    private fun isGoogleOAuthNavigation(uri: Uri): Boolean {
+        val host = uri.host?.lowercase().orEmpty()
+        val urlStr = uri.toString().lowercase()
+        return host == "accounts.google.com" ||
+            (host.endsWith(".supabase.co") && urlStr.contains("/auth/v1/authorize") && urlStr.contains("provider=google"))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -179,13 +457,6 @@ class MainActivity : AppCompatActivity() {
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-
-            // Remove WebView "; wv" token so Kings Hub Google OAuth works cleanly inside the WebView
-            val defaultUa = WebSettings.getDefaultUserAgent(this@MainActivity)
-            userAgentString = defaultUa
-                .replace("; wv)", ")")
-                .replace("; wv;", ";")
-                .replace("Version/4.0 ", "")
         }
 
         binding.webView.addJavascriptInterface(TruKingsWebBridge(), "TruKingsNative")
@@ -220,9 +491,9 @@ class MainActivity : AppCompatActivity() {
                         request: WebResourceRequest?
                     ): Boolean {
                         val targetUri = request?.url ?: return true
-                        val scheme = targetUri.scheme?.lowercase().orEmpty()
-                        val host = targetUri.host.orEmpty()
-                        if (scheme == "https" && isInAppAuthOrGameHost(host)) {
+                        if (isGoogleOAuthNavigation(targetUri)) {
+                            signInWithGoogle()
+                        } else if (isInAppUrl(targetUri)) {
                             binding.webView.loadUrl(targetUri.toString())
                         } else {
                             openExternalUri(targetUri)
@@ -243,10 +514,15 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return true
-                val scheme = uri.scheme?.lowercase().orEmpty()
-                val host = uri.host.orEmpty()
 
-                if (scheme == "https" && isInAppAuthOrGameHost(host)) {
+                // Intercept Kings Hub web "Continuar con Google" button and open the native Google account selector!
+                if (isGoogleOAuthNavigation(uri)) {
+                    signInWithGoogle()
+                    return true
+                }
+
+                if (isInAppUrl(uri)) {
+                    isTrustedOriginLoaded = isTruKingsBridgeTrusted(uri.toString())
                     return false
                 }
 
@@ -260,8 +536,18 @@ class MainActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank()) {
                     currentTargetUrl = url
                 }
+                val trusted = isTruKingsBridgeTrusted(url)
+                isTrustedOriginLoaded = trusted
                 binding.errorContainer.visibility = View.GONE
-                binding.webView.visibility = View.VISIBLE
+
+                val token = currentIdToken
+                if (trusted && !token.isNullOrBlank()) {
+                    val quotedToken = JSONObject.quote(token)
+                    view?.evaluateJavascript(
+                        "window.TruKingsAndroidAuthToken = $quotedToken;",
+                        null
+                    )
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -288,9 +574,9 @@ class MainActivity : AppCompatActivity() {
                     val desc = error?.description?.toString().orEmpty()
                     showErrorScreen(
                         if (desc.isNotBlank()) {
-                            "No se pudo conectar con Kings Hub ($desc)."
+                            "No se pudo cargar la página ($desc)."
                         } else {
-                            "No se pudo conectar con Kings Hub TruKings. Verifica tu conexión."
+                            "No se pudo cargar TruKings. Verifica tu conexión a internet."
                         }
                     )
                 }
@@ -305,22 +591,9 @@ class MainActivity : AppCompatActivity() {
                 if (request?.isForMainFrame != true) return
                 val urlStr = request.url?.toString().orEmpty()
                 val statusCode = errorResponse?.statusCode ?: 0
-
-                if (urlStr.contains("accounts.google.com") && statusCode == 403) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Google restringió el acceso integrado. Inicia con tu correo y contraseña en Kings Hub.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    binding.webView.post {
-                        binding.webView.loadUrl("https://kings.qzz.io/login?redirect=%2Ftrukings%2F")
-                    }
-                    return
-                }
-
-                if (statusCode >= 500 && urlStr.contains("kings.qzz.io")) {
+                if (statusCode >= 500 && isTruKingsBridgeTrusted(urlStr)) {
                     mainFrameLoadFailed = true
-                    showErrorScreen("Kings Hub respondió con error HTTP $statusCode.")
+                    showErrorScreen("El servidor respondió con error HTTP $statusCode.")
                 }
             }
         }
@@ -336,14 +609,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadUrlIntoWebView(url: String) {
+    private fun loadUrlIntoWebView(url: String, loadingText: String = "Cargando TruKings…") {
         currentTargetUrl = url
         mainFrameLoadFailed = false
         hasCompletedInitialLoad = false
+        isTrustedOriginLoaded = isTruKingsBridgeTrusted(url)
+        binding.authContainer.visibility = View.GONE
         binding.errorContainer.visibility = View.GONE
+        binding.loadingMessage.text = loadingText
         binding.loadingOverlay.visibility = View.VISIBLE
         binding.webView.visibility = View.VISIBLE
         binding.webView.loadUrl(url)
+    }
+
+    private fun showStatus(message: String, loading: Boolean) {
+        binding.authContainer.visibility = View.VISIBLE
+        binding.webView.visibility = View.GONE
+        binding.loadingOverlay.visibility = View.GONE
+        binding.errorContainer.visibility = View.GONE
+        binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
+        binding.statusText.text = message
+        binding.statusText.visibility = View.VISIBLE
+        binding.googleSignInButton.isEnabled = !loading
+        binding.guestContinueButton.isEnabled = !loading
+        binding.hubEmailLoginButton.isEnabled = !loading
+    }
+
+    private fun showLoginReady(message: String?) {
+        binding.authContainer.visibility = View.VISIBLE
+        binding.webView.visibility = View.GONE
+        binding.loadingOverlay.visibility = View.GONE
+        binding.errorContainer.visibility = View.GONE
+        binding.topProgressBar.visibility = View.GONE
+        binding.progressBar.visibility = View.GONE
+        binding.googleSignInButton.isEnabled = true
+        binding.guestContinueButton.isEnabled = true
+        binding.hubEmailLoginButton.isEnabled = true
+        if (message.isNullOrBlank()) {
+            binding.statusText.visibility = View.GONE
+        } else {
+            binding.statusText.text = message
+            binding.statusText.visibility = View.VISIBLE
+        }
     }
 
     private fun showErrorScreen(message: String) {
@@ -356,7 +663,7 @@ class MainActivity : AppCompatActivity() {
     inner class TruKingsWebBridge {
         @JavascriptInterface
         fun getGoogleIdToken(): String? {
-            return null
+            return if (isTrustedOriginLoaded) currentIdToken else null
         }
 
         @JavascriptInterface
@@ -369,7 +676,7 @@ class MainActivity : AppCompatActivity() {
             uiScope.launch {
                 AppUpdater.checkAndPromptUpdate(
                     this@MainActivity,
-                    idToken = null,
+                    currentIdToken,
                     silentIfUpToDate = false
                 )
             }
@@ -377,12 +684,18 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun signOut() {
-            if (!isTruKingsBridgeTrusted(currentTargetUrl)) return
+            currentIdToken = null
+            isTrustedOriginLoaded = false
             uiScope.launch {
+                try {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                } catch (_: Exception) {
+                }
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
                 binding.webView.clearHistory()
-                loadUrlIntoWebView("https://kings.qzz.io/login?redirect=%2Ftrukings%2F")
+                binding.webView.loadUrl("about:blank")
+                showLoginReady("Sesión cerrada. Elige cómo entrar.")
             }
         }
     }
