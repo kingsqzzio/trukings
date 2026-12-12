@@ -27,6 +27,7 @@ import {
   verifySession,
 } from './utils/apiClient';
 import { soundFx } from './utils/soundFx';
+import { saveProfileToFirestore } from './utils/firebase';
 
 export default function App() {
   const [user, setUser] = useState<KingsUser | null>(null);
@@ -46,6 +47,12 @@ export default function App() {
   const lobbyWsRef = useRef<WebSocket | null>(null);
   const activeRoomRef = useRef<string | null>(null);
   const prevStateRef = useRef<TrucoGameState | null>(null);
+  const roomReconnectAttemptsRef = useRef(0);
+  const intentionalCloseRef = useRef(false);
+  const roomHeartbeatRef = useRef<NodeJS.Timeout | null>(null);
+  const roomReconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lobbyReconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lobbyHeartbeatRef = useRef<NodeJS.Timeout | null>(null);
 
   const showError = useCallback((msg: string) => {
     setErrorBanner(msg);
@@ -67,20 +74,79 @@ export default function App() {
   }, []);
 
   const closeSocket = useCallback(() => {
+    intentionalCloseRef.current = true;
     activeRoomRef.current = null;
+    roomReconnectAttemptsRef.current = 0;
+    if (roomReconnectTimerRef.current) {
+      clearTimeout(roomReconnectTimerRef.current);
+      roomReconnectTimerRef.current = null;
+    }
+    if (roomHeartbeatRef.current) {
+      clearInterval(roomHeartbeatRef.current);
+      roomHeartbeatRef.current = null;
+    }
     if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.onerror = null;
       wsRef.current.close();
       wsRef.current = null;
     }
   }, []);
 
   const connectToRoom = useCallback(
-    (roomIdOrCode: string) => {
-      closeSocket();
-      activeRoomRef.current = roomIdOrCode;
+    (roomIdOrCode: string, preferDirect = false) => {
+      if (!roomIdOrCode) return;
+      intentionalCloseRef.current = false;
 
-      const ws = new WebSocket(buildRoomWebSocketUrl(roomIdOrCode));
+      // Avoid creating multiple sockets if already active and connecting/open to same room
+      if (
+        activeRoomRef.current === roomIdOrCode &&
+        wsRef.current &&
+        (wsRef.current.readyState === WebSocket.OPEN ||
+          wsRef.current.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+
+      if (roomReconnectTimerRef.current) {
+        clearTimeout(roomReconnectTimerRef.current);
+        roomReconnectTimerRef.current = null;
+      }
+      if (roomHeartbeatRef.current) {
+        clearInterval(roomHeartbeatRef.current);
+        roomHeartbeatRef.current = null;
+      }
+      if (wsRef.current) {
+        wsRef.current.onclose = null;
+        wsRef.current.onerror = null;
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+
+      activeRoomRef.current = roomIdOrCode;
+      const targetUrl = buildRoomWebSocketUrl(roomIdOrCode, preferDirect);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(targetUrl);
+      } catch (err) {
+        console.warn('[TruKings] WebSocket constructor failed, retrying directly:', err);
+        ws = new WebSocket(buildRoomWebSocketUrl(roomIdOrCode, true));
+      }
       wsRef.current = ws;
+
+      ws.onopen = () => {
+        roomReconnectAttemptsRef.current = 0;
+        // Start 25s keepalive ping to prevent proxy/Cloudflare/Render idle timeouts
+        roomHeartbeatRef.current = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: 'ping' }));
+            } catch {
+              // Ignore ping send errors
+            }
+          }
+        }, 25000);
+      };
 
       ws.onmessage = (evt) => {
         try {
@@ -91,6 +157,9 @@ export default function App() {
             message?: string;
             reason?: string;
           };
+          if (msg.type === 'pong') {
+            return;
+          }
           if (msg.type === 'state_update' && msg.state) {
             const prev = prevStateRef.current;
             const next = msg.state;
@@ -103,7 +172,7 @@ export default function App() {
                 soundFx.playCardSnap();
               }
 
-              // Pronounce EVERY newly added bubble independently (fixes missed Quiero/No quiero when same seat replaces a bubble)
+              // Pronounce EVERY newly added bubble independently
               const prevKeys = new Set(
                 prev.bubbles.map((b) => `${b.seat}:${b.timestamp}:${b.text}`)
               );
@@ -133,6 +202,7 @@ export default function App() {
             setGameState(next);
             if (msg.partnerProfile) {
               setProfile(msg.partnerProfile);
+              saveProfileToFirestore(msg.partnerProfile).catch(() => {});
             }
           } else if (msg.type === 'room_expired') {
             closeSocket();
@@ -164,17 +234,40 @@ export default function App() {
         }
       };
 
-      ws.onclose = () => {
-        if (activeRoomRef.current === roomIdOrCode) {
-          setTimeout(() => {
-            if (activeRoomRef.current === roomIdOrCode) {
-              connectToRoom(roomIdOrCode);
-            }
-          }, 1500);
+      ws.onerror = () => {
+        // Fallback to direct Render backend immediately if initial proxy failed
+        if (!preferDirect && activeRoomRef.current === roomIdOrCode) {
+          try {
+            ws.close();
+          } catch {
+            // Ignore
+          }
         }
       };
+
+      ws.onclose = () => {
+        if (roomHeartbeatRef.current) {
+          clearInterval(roomHeartbeatRef.current);
+          roomHeartbeatRef.current = null;
+        }
+
+        if (intentionalCloseRef.current || activeRoomRef.current !== roomIdOrCode) {
+          return;
+        }
+
+        const attempts = ++roomReconnectAttemptsRef.current;
+        // On subsequent retries, always force direct Render host to bypass any failing proxy
+        const shouldForceDirect = preferDirect || attempts >= 1;
+        const delay = Math.min(1200 * Math.pow(1.5, Math.min(attempts - 1, 5)), 8000);
+
+        roomReconnectTimerRef.current = setTimeout(() => {
+          if (activeRoomRef.current === roomIdOrCode) {
+            connectToRoom(roomIdOrCode, shouldForceDirect);
+          }
+        }, delay);
+      };
     },
-    [closeSocket, showError]
+    [closeSocket, loadRooms, showError]
   );
 
   useEffect(() => {
@@ -184,6 +277,9 @@ export default function App() {
         if (!mounted) return;
         setUser(u);
         setProfile(p);
+        if (p) {
+          saveProfileToFirestore(p).catch(() => {});
+        }
         loadRooms();
 
         const params = new URLSearchParams(window.location.search);
@@ -220,30 +316,113 @@ export default function App() {
   // Real-time WebSocket subscription for Lobby open rooms
   useEffect(() => {
     if (!user || gameState) {
+      if (lobbyReconnectTimerRef.current) {
+        clearTimeout(lobbyReconnectTimerRef.current);
+        lobbyReconnectTimerRef.current = null;
+      }
+      if (lobbyHeartbeatRef.current) {
+        clearInterval(lobbyHeartbeatRef.current);
+        lobbyHeartbeatRef.current = null;
+      }
       if (lobbyWsRef.current) {
+        lobbyWsRef.current.onclose = null;
+        lobbyWsRef.current.onerror = null;
         lobbyWsRef.current.close();
         lobbyWsRef.current = null;
       }
       return;
     }
 
-    const ws = new WebSocket(buildLobbyWebSocketUrl());
-    lobbyWsRef.current = ws;
+    let active = true;
+    let lobbyAttempts = 0;
 
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data) as { type?: string; rooms?: RoomSummary[] };
-        if (msg.type === 'rooms_update' && Array.isArray(msg.rooms)) {
-          setRooms(msg.rooms);
-        }
-      } catch {
-        // Ignore malformed frame
+    const startLobbySocket = (preferDirect = false) => {
+      if (!active) return;
+      if (lobbyHeartbeatRef.current) {
+        clearInterval(lobbyHeartbeatRef.current);
+        lobbyHeartbeatRef.current = null;
       }
+      if (lobbyWsRef.current) {
+        lobbyWsRef.current.onclose = null;
+        lobbyWsRef.current.onerror = null;
+        lobbyWsRef.current.close();
+        lobbyWsRef.current = null;
+      }
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(buildLobbyWebSocketUrl(preferDirect));
+      } catch {
+        ws = new WebSocket(buildLobbyWebSocketUrl(true));
+      }
+      lobbyWsRef.current = ws;
+
+      ws.onopen = () => {
+        lobbyAttempts = 0;
+        lobbyHeartbeatRef.current = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: 'ping' }));
+            } catch {
+              // Ignore
+            }
+          }
+        }, 25000);
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data) as { type?: string; rooms?: RoomSummary[] };
+          if (msg.type === 'rooms_update' && Array.isArray(msg.rooms)) {
+            setRooms(msg.rooms);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      ws.onerror = () => {
+        if (!preferDirect && active) {
+          try {
+            ws.close();
+          } catch {
+            // Ignore
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        if (lobbyHeartbeatRef.current) {
+          clearInterval(lobbyHeartbeatRef.current);
+          lobbyHeartbeatRef.current = null;
+        }
+        if (!active) return;
+        const attempts = ++lobbyAttempts;
+        const delay = Math.min(2000 * Math.pow(1.5, Math.min(attempts - 1, 4)), 10000);
+        lobbyReconnectTimerRef.current = setTimeout(() => {
+          if (active) {
+            startLobbySocket(preferDirect || attempts >= 1);
+          }
+        }, delay);
+      };
     };
 
+    startLobbySocket(false);
+
     return () => {
-      ws.close();
-      if (lobbyWsRef.current === ws) {
+      active = false;
+      if (lobbyReconnectTimerRef.current) {
+        clearTimeout(lobbyReconnectTimerRef.current);
+        lobbyReconnectTimerRef.current = null;
+      }
+      if (lobbyHeartbeatRef.current) {
+        clearInterval(lobbyHeartbeatRef.current);
+        lobbyHeartbeatRef.current = null;
+      }
+      if (lobbyWsRef.current) {
+        lobbyWsRef.current.onclose = null;
+        lobbyWsRef.current.onerror = null;
+        lobbyWsRef.current.close();
         lobbyWsRef.current = null;
       }
     };
@@ -290,16 +469,19 @@ export default function App() {
     } else {
       const roomId = activeRoomRef.current || gameState?.roomId;
       if (roomId) {
-        connectToRoom(roomId);
-        setTimeout(() => {
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ type: 'action', action }));
-          } else {
-            showError('Reconectando con la mesa...');
-          }
-        }, 900);
+        showError('Reconectando con la mesa de juego...');
+        connectToRoom(roomId, true);
+        if (wsRef.current) {
+          wsRef.current.addEventListener(
+            'open',
+            () => {
+              wsRef.current?.send(JSON.stringify({ type: 'action', action }));
+            },
+            { once: true }
+          );
+        }
       } else {
-        showError('Reconectando con la mesa...');
+        showError('No hay mesa activa vinculada.');
       }
     }
   };
@@ -348,6 +530,7 @@ export default function App() {
       const updated = await updateProfileDisplayNameApi(name);
       setUser((prev) => (prev ? { ...prev, name: updated.user.name } : updated.user));
       setProfile(updated.profile);
+      saveProfileToFirestore(updated.profile).catch(() => {});
       return true;
     } catch {
       showError('No se pudo guardar tu nombre en el perfil.');

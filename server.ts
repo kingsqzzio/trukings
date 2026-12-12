@@ -315,6 +315,28 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json());
 
+  // CORS support for Kings Hub proxy, direct Render calls, and APK WebView
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, DELETE, OPTIONS'
+      );
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, x-client-id, x-client-name, x-kings-user-id, x-kings-user-email, x-kings-user-role'
+      );
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
   const apiRouter = express.Router();
 
   apiRouter.get('/public-config', (_req: Request, res: Response) => {
@@ -470,21 +492,53 @@ async function startServer() {
   server.on('upgrade', (request, socket, head) => {
     const rawUrl = request.url || '/';
     const parsedUrl = new URL(rawUrl, `http://${request.headers.host || 'localhost'}`);
-    const pathname = parsedUrl.pathname;
+    const pathname = parsedUrl.pathname.replace(/\/+$/, '');
 
-    if (pathname === `${BASE_PATH}/ws` || pathname === '/ws') {
+    if (
+      pathname === `${BASE_PATH}/ws` ||
+      pathname === '/ws' ||
+      pathname.endsWith('/ws')
+    ) {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request, parsedUrl);
       });
     } else {
+      console.warn(`[TruKings WS] Rejected upgrade for unknown pathname: ${pathname} from host: ${request.headers.host}`);
       socket.destroy();
     }
+  });
+
+  // Keep alive connection through Cloudflare/Render 55s idle timeouts
+  const heartbeatInterval = setInterval(() => {
+    wss.clients.forEach((client) => {
+      if (client.readyState === 1 /* WebSocket.OPEN */) {
+        try {
+          client.ping();
+        } catch {
+          // Socket might have closed concurrently
+        }
+      }
+    });
+  }, 25000);
+
+  server.on('close', () => {
+    clearInterval(heartbeatInterval);
   });
 
   wss.on('connection', (ws: WebSocket, request: http.IncomingMessage, parsedUrl: URL) => {
     const isLobby = parsedUrl.searchParams.get('lobby') === '1';
     if (isLobby) {
       attachLobbySocket(ws);
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString()) as { type?: string };
+          if (msg.type === 'ping') {
+            ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
+          }
+        } catch {
+          // Ignore non-json frames
+        }
+      });
       ws.on('close', () => {
         detachLobbySocket(ws);
       });
@@ -509,6 +563,10 @@ async function startServer() {
           type?: string;
           action?: PlayerAction;
         };
+        if (msg.type === 'ping') {
+          ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
+          return;
+        }
         if (msg.type === 'action' && msg.action) {
           const result = handleUserAction(room.state.roomId, user, msg.action);
           if (!result.ok && result.error) {

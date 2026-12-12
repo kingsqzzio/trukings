@@ -303,24 +303,52 @@ export async function leaveGameRoom(roomId: string): Promise<void> {
   }
 }
 
-export function buildRoomWebSocketUrl(roomIdOrCode: string): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+export const DIRECT_RENDER_HOST = 'trukings.onrender.com';
+
+export function getWebSocketHost(forceDirect = false): string {
+  if (typeof window === 'undefined') return DIRECT_RENDER_HOST;
+  if (forceDirect) return DIRECT_RENDER_HOST;
+
+  const currentHost = window.location.host;
+  // When accessed via Kings Hub (kings.qzz.io), the reverse proxy does not support WebSocket upgrading
+  // and returns HTTP 502 Bad Gateway. Directly connect to the TruKings Render backend WebSocket service.
+  if (currentHost.includes('kings.qzz.io')) {
+    return DIRECT_RENDER_HOST;
+  }
+  return currentHost;
+}
+
+export function buildRoomWebSocketUrl(roomIdOrCode: string, forceDirect = false): string {
+  const host = getWebSocketHost(forceDirect);
+  const proto =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    host.includes('localhost')
+      ? 'ws:'
+      : 'wss:';
   const { clientId, clientName } = getOrCreateClientIdentity();
   const params = new URLSearchParams({
     roomId: roomIdOrCode,
     clientId,
     clientName,
   });
-  return `${proto}//${window.location.host}${BASE_PATH}/ws?${params.toString()}`;
+  return `${proto}//${host}${BASE_PATH}/ws?${params.toString()}`;
 }
 
-export function buildLobbyWebSocketUrl(): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+export function buildLobbyWebSocketUrl(forceDirect = false): string {
+  const host = getWebSocketHost(forceDirect);
+  const proto =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    host.includes('localhost')
+      ? 'ws:'
+      : 'wss:';
   const { clientId, clientName } = getOrCreateClientIdentity();
   const params = new URLSearchParams({
     lobby: '1',
     clientId,
     clientName,
   });
-  return `${proto}//${window.location.host}${BASE_PATH}/ws?${params.toString()}`;
+  return `${proto}//${host}${BASE_PATH}/ws?${params.toString()}`;
 }
+
