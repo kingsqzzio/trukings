@@ -16,7 +16,7 @@ val resolvedVersionName =
 val webAppUrl =
     (System.getenv("TRUKINGS_WEB_URL")?.takeIf { it.isNotBlank() }
         ?: (project.findProperty("TRUKINGS_WEB_URL") as String?)?.takeIf { it.isNotBlank() }
-        ?: "https://trukings.onrender.com/trukings/")
+        ?: "https://kings.qzz.io/trukings/")
 
 val apkUpdateUrl =
     (System.getenv("TRUKINGS_UPDATE_URL")?.takeIf { it.isNotBlank() }

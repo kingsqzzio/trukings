@@ -293,8 +293,15 @@ function extractKingsUser(
     (queryUserName && queryUserName.trim()) ||
     (rawLinkedEmail ? rawLinkedEmail.split('@')[0] : 'Jugador Local');
 
+  const resolvedId =
+    clientId && clientId !== 'preview_player_1'
+      ? clientId
+      : rawLinkedEmail
+        ? `email_${rawLinkedEmail.replace(/[^a-zA-Z0-9_]/g, '_')}`
+        : clientId;
+
   return {
-    id: rawLinkedEmail ? `email_${rawLinkedEmail.replace(/[^a-zA-Z0-9_]/g, '_')}` : clientId,
+    id: resolvedId,
     email: rawLinkedEmail || `${clientId}@local.preview`,
     name: cleanName,
     role: 'member',

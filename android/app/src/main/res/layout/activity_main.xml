@@ -10,15 +10,77 @@
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:visibility="visible" />
+
+    <ProgressBar
+        android:id="@+id/topProgressBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="top"
+        android:max="100"
+        android:progressTint="@color/gold_accent"
+        android:progressBackgroundTint="@android:color/transparent"
         android:visibility="gone" />
 
     <LinearLayout
-        android:id="@+id/authContainer"
+        android:id="@+id/loadingOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@color/felt_bg"
         android:gravity="center"
         android:orientation="vertical"
-        android:padding="28dp">
+        android:padding="28dp"
+        android:visibility="visible">
+
+        <ImageView
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_launcher_foreground" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/app_name"
+            android:textColor="@color/gold_text"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/loadingMessage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Conectando con Kings Hub…"
+            android:textColor="@color/muted_text"
+            android:textSize="14sp" />
+
+        <ProgressBar
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginTop="20dp"
+            android:indeterminateTint="@color/gold_accent" />
+
+        <TextView
+            android:id="@+id/loadingVersionLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:textColor="@color/muted_text"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/errorContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/felt_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="28dp"
+        android:visibility="gone">
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
@@ -37,8 +99,8 @@
                 android:padding="24dp">
 
                 <ImageView
-                    android:layout_width="64dp"
-                    android:layout_height="64dp"
+                    android:layout_width="60dp"
+                    android:layout_height="60dp"
                     android:contentDescription="@string/app_name"
                     android:src="@drawable/ic_launcher_foreground" />
 
@@ -48,51 +110,26 @@
                     android:layout_marginTop="12dp"
                     android:text="@string/app_name"
                     android:textColor="@color/gold_text"
-                    android:textSize="28sp"
+                    android:textSize="26sp"
                     android:textStyle="bold" />
 
                 <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/app_subtitle"
-                    android:textColor="@color/gold_accent"
-                    android:textSize="13sp" />
-
-                <TextView
+                    android:id="@+id/errorText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="18dp"
+                    android:layout_marginTop="14dp"
                     android:gravity="center"
                     android:lineSpacingExtra="4dp"
-                    android:text="@string/google_sign_in_desc"
-                    android:textColor="@color/muted_text"
+                    android:text="No se pudo cargar Kings Hub TruKings. Verifica tu conexión a internet."
+                    android:textColor="@color/white_soft"
                     android:textSize="14sp" />
 
-                <ProgressBar
-                    android:id="@+id/progressBar"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginTop="20dp"
-                    android:indeterminateTint="@color/gold_accent"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:id="@+id/statusText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:gravity="center"
-                    android:textColor="@color/white_soft"
-                    android:textSize="13sp"
-                    android:visibility="gone" />
-
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/googleSignInButton"
+                    android:id="@+id/retryHubButton"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="22dp"
-                    android:text="@string/google_sign_in_cta"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="20dp"
+                    android:text="Reintentar Kings Hub"
                     android:textAllCaps="false"
                     android:textColor="@color/felt_bg"
                     android:textSize="15sp"
@@ -101,12 +138,12 @@
                     app:cornerRadius="12dp" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/guestContinueButton"
+                    android:id="@+id/fallbackDirectButton"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="46dp"
                     android:layout_marginTop="10dp"
-                    android:text="@string/guest_continue_cta"
+                    android:text="Abrir servidor directo"
                     android:textAllCaps="false"
                     android:textColor="@color/muted_text"
                     android:textSize="13sp"
@@ -139,11 +176,11 @@
                         android:id="@+id/checkUpdatesButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:padding="4dp"
                         android:text="Buscar actualizaciones"
                         android:textColor="@color/gold_accent"
                         android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:padding="4dp" />
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

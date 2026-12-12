@@ -53,7 +53,7 @@ jobs:
           ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
           ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
           GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
-          TRUKINGS_WEB_URL: ${{ vars.TRUKINGS_WEB_URL }}
+          TRUKINGS_WEB_URL: https://kings.qzz.io/trukings/
         run: gradle assembleRelease --no-daemon
 
       - name: Verify APK signing fingerprint

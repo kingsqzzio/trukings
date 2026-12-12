@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -34,6 +35,21 @@ object AppUpdater {
         val apkUrl: String,
     )
 
+    private fun resolveSessionCookies(endpoint: String): String? {
+        return try {
+            val cm = CookieManager.getInstance()
+            val endpointCookies = cm.getCookie(endpoint)
+            val hubCookies = cm.getCookie("https://kings.qzz.io")
+            listOfNotNull(endpointCookies, hubCookies)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString("; ")
+                .takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun checkAndPromptUpdate(
         activity: AppCompatActivity,
         idToken: String?,
@@ -42,8 +58,9 @@ object AppUpdater {
         val updateEndpoint = BuildConfig.APK_UPDATE_URL.trim()
         if (!updateEndpoint.startsWith("https://")) return
 
+        val sessionCookies = resolveSessionCookies(updateEndpoint)
         val (release, unauthorized) = withContext(Dispatchers.IO) {
-            fetchLatestRelease(updateEndpoint, idToken)
+            fetchLatestRelease(updateEndpoint, idToken, sessionCookies)
         }
 
         if (activity.isFinishing || activity.isDestroyed) return
@@ -51,7 +68,7 @@ object AppUpdater {
         if (release == null) {
             if (!silentIfUpToDate) {
                 val msg = if (unauthorized) {
-                    "Inicia sesión con Google para buscar y descargar actualizaciones del repositorio."
+                    "Inicia sesión en Kings Hub para buscar y descargar actualizaciones."
                 } else {
                     "No se pudo verificar si hay actualizaciones ahora."
                 }
@@ -68,7 +85,7 @@ object AppUpdater {
                         "¿Deseas descargarla e instalarla ahora?"
                 )
                 .setPositiveButton("Actualizar") { _, _ ->
-                    startAuthorizedDownload(activity, release, idToken)
+                    startAuthorizedDownload(activity, release, idToken, sessionCookies)
                 }
                 .setNegativeButton("Más tarde", null)
                 .show()
@@ -81,7 +98,11 @@ object AppUpdater {
         }
     }
 
-    private fun fetchLatestRelease(endpoint: String, idToken: String?): Pair<ReleaseInfo?, Boolean> {
+    private fun fetchLatestRelease(
+        endpoint: String,
+        idToken: String?,
+        sessionCookies: String?,
+    ): Pair<ReleaseInfo?, Boolean> {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -90,6 +111,9 @@ object AppUpdater {
                 readTimeout = 8000
                 if (!idToken.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $idToken")
+                }
+                if (!sessionCookies.isNullOrBlank()) {
+                    setRequestProperty("Cookie", sessionCookies)
                 }
                 setRequestProperty("Accept", "application/json")
             }
@@ -121,6 +145,7 @@ object AppUpdater {
         activity: AppCompatActivity,
         release: ReleaseInfo,
         idToken: String?,
+        sessionCookies: String?,
     ) {
         val targetFile = File(
             activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
@@ -137,6 +162,9 @@ object AppUpdater {
             .apply {
                 if (!idToken.isNullOrBlank()) {
                     addRequestHeader("Authorization", "Bearer $idToken")
+                }
+                if (!sessionCookies.isNullOrBlank()) {
+                    addRequestHeader("Cookie", sessionCookies)
                 }
             }
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
