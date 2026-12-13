@@ -31,6 +31,7 @@ import type {
   TrucoGameState,
 } from '../shared/trucoTypes';
 
+import { getShareInviteUrl } from '../utils/apiClient';
 import { BotAvatar } from './BotAvatar';
 import { BotPickerModal } from './BotPickerModal';
 import { MalasBuenasScoreboard } from './MalasBuenasScoreboard';
@@ -215,7 +216,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [state.bubbles]);
 
   const copyRoomCode = () => {
-    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+    const inviteUrl = getShareInviteUrl(state.roomCode);
     navigator.clipboard?.writeText(inviteUrl).catch(() => {});
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1800);

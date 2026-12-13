@@ -24,5 +24,30 @@
     "matches_won": 0,
     "last_adaptation_note": "Perfil inicial calibrado: juego equilibrado esperando las primeras manos juntos.",
     "updated_at": 1796954240530
+  },
+  "test_apk_client": {
+    "userId": "test_apk_client",
+    "userEmail": "lissandro545@gmail.com",
+    "bluff_rate": 0.2,
+    "ley_tendency": 0.3,
+    "aggression_score": 0.45,
+    "query_trust": 0.8,
+    "hands_observed": 28,
+    "matches_played": 7,
+    "matches_won": 5,
+    "matches_lost": 0,
+    "stats_1v1": {
+      "played": 0,
+      "won": 0,
+      "lost": 0
+    },
+    "stats_2v2": {
+      "played": 0,
+      "won": 0,
+      "lost": 0
+    },
+    "last_adaptation_note": "Perfil inicial calibrado: juego equilibrado esperando las primeras manos juntos.",
+    "updated_at": 1797184362469,
+    "display_name": "Lissandro"
   }
 }

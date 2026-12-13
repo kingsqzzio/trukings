@@ -21,10 +21,11 @@ import {
 
 import {
   getPartnerProfile,
+  hydratePartnerProfile,
   resetPartnerProfile,
   updateProfileDisplayName,
 } from './src/server/profileStore.ts';
-import type { GameMode, KingsUser, PlayerAction } from './src/shared/trucoTypes.ts';
+import type { GameMode, KingsUser, PartnerProfile, PlayerAction } from './src/shared/trucoTypes.ts';
 
 dotenv.config();
 
@@ -346,7 +347,7 @@ async function startServer() {
       );
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, x-client-id, x-client-name, x-kings-user-id, x-kings-user-email, x-kings-user-role'
+        'Content-Type, Authorization, x-client-id, x-client-name, x-linked-email, x-kings-user-id, x-kings-user-email, x-kings-user-role'
       );
     }
     if (req.method === 'OPTIONS') {
@@ -443,6 +444,17 @@ async function startServer() {
       );
     }
     res.json({ profile, user: updatedUser });
+  });
+
+  apiRouter.post('/profile/hydrate', async (req: Request, res: Response) => {
+    const user = await resolveRequestUser(req);
+    const body = (req.body || {}) as { profile?: Partial<PartnerProfile> };
+    if (!body.profile || typeof body.profile !== 'object') {
+      res.status(400).json({ error: 'Perfil inválido para hidratación.' });
+      return;
+    }
+    const profile = hydratePartnerProfile(user.id, user.email, body.profile);
+    res.json({ profile });
   });
 
   apiRouter.post('/profile/reset', async (req: Request, res: Response) => {

@@ -5,12 +5,14 @@ import type {
   RoomSummary,
   TrucoGameState,
 } from '../shared/trucoTypes';
+import { getLinkedEmail } from './firebase';
 
 declare global {
   interface Window {
     TruKingsAndroidAuthToken?: string;
     TruKingsNative?: {
       getGoogleIdToken?: () => string | null;
+      isLocalApk?: () => boolean;
       signOut?: () => void;
       checkForUpdates?: () => void;
       getAppVersion?: () => string;
@@ -19,8 +21,61 @@ declare global {
 }
 
 export const BASE_PATH = '/trukings';
+export const DIRECT_RENDER_HOST = 'trukings.onrender.com';
+export const DIRECT_RENDER_ORIGIN = `https://${DIRECT_RENDER_HOST}`;
 
 let verifiedSessionUser: KingsUser | null = null;
+
+export function isLocalApkEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.TruKingsNative?.isLocalApk?.()) {
+      return true;
+    }
+  } catch {
+    // Ignore native bridge access issues
+  }
+  return (
+    window.location.protocol === 'https:' &&
+    window.location.hostname === 'localhost'
+  );
+}
+
+export function getApiUrl(path: string): string {
+  if (isLocalApkEnvironment()) {
+    return `${DIRECT_RENDER_ORIGIN}${path}`;
+  }
+  return path;
+}
+
+export function getShareInviteUrl(roomCode: string): string {
+  const cleanCode = encodeURIComponent(roomCode.trim().toUpperCase());
+  if (typeof window === 'undefined' || isLocalApkEnvironment()) {
+    return `${DIRECT_RENDER_ORIGIN}${BASE_PATH}/?room=${cleanCode}`;
+  }
+  return `${window.location.origin}${window.location.pathname}?room=${cleanCode}`;
+}
+
+function buildLocalFallbackProfile(user: KingsUser): PartnerProfile {
+  return {
+    userId: user.id,
+    userEmail: user.email,
+    display_name: user.name,
+    bluff_rate: 0.2,
+    ley_tendency: 0.3,
+    aggression_score: 0.45,
+    query_trust: 0.8,
+    hands_observed: 0,
+    matches_played: 0,
+    matches_won: 0,
+    matches_lost: 0,
+    stats_1v1: { played: 0, won: 0, lost: 0 },
+    stats_2v2: { played: 0, won: 0, lost: 0 },
+    last_adaptation_note:
+      'Perfil inicial calibrado: juego equilibrado esperando las primeras manos juntos.',
+    updated_at: 0,
+  };
+}
 
 function getNativeGoogleIdToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -51,10 +106,12 @@ export function getOrCreateClientIdentity(): { clientId: string; clientName: str
     clientId = sessionStorage.getItem('trukings_client_id') || `p_${Math.random().toString(36).slice(2, 9)}`;
     localStorage.setItem('trukings_client_id', clientId);
   }
-  const clientName =
+  const linked = getLinkedEmail();
+  const storedName =
     localStorage.getItem('trukings_client_name') ||
-    sessionStorage.getItem('trukings_client_name') ||
-    'Jugador';
+    sessionStorage.getItem('trukings_client_name');
+  const clientName =
+    storedName || (linked ? linked.split('@')[0] : null) || 'Jugador';
   return { clientId, clientName };
 }
 
@@ -63,6 +120,9 @@ export function setLocalPlayerName(name: string) {
     const clean = name.trim().slice(0, 22);
     localStorage.setItem('trukings_client_name', clean);
     sessionStorage.setItem('trukings_client_name', clean);
+    if (verifiedSessionUser) {
+      verifiedSessionUser = { ...verifiedSessionUser, name: clean };
+    }
   }
 }
 
@@ -82,8 +142,6 @@ export function clearActiveRoomCode() {
     localStorage.removeItem('trukings_active_room_code');
   }
 }
-
-import { getLinkedEmail } from './firebase';
 
 function authHeaders(): Record<string, string> {
   const { clientId, clientName } = getOrCreateClientIdentity();
@@ -115,7 +173,7 @@ export interface ActiveRoomInfo {
 
 export async function fetchMyActiveRoom(): Promise<ActiveRoomInfo | null> {
   try {
-    const res = await fetch(`${BASE_PATH}/api/my-active-room`, {
+    const res = await fetch(getApiUrl(`${BASE_PATH}/api/my-active-room`), {
       credentials: 'include',
       headers: authHeaders(),
     });
@@ -131,46 +189,54 @@ export async function fetchMyActiveRoom(): Promise<ActiveRoomInfo | null> {
   return null;
 }
 
-
 /**
- * Verifies authentication via Android Google ID Token exchange (if running inside APK),
- * Kings Hub's global /api/auth/verify (credentials: 'include'), or /trukings/api/me fallback.
+ * Verifies session identity:
+ * - In local APK (https://localhost/trukings/): opens immediately with device/linked identity
+ *   matching ChronoTask architecture and syncs with Render/Firestore without blocking on Kings Hub.
+ * - On Kings Hub Web (kings.qzz.io): reads delegated session from /api/auth/verify.
  */
 export async function verifySession(): Promise<{
   user: KingsUser;
   profile: PartnerProfile;
 }> {
-  const nativeToken = getNativeGoogleIdToken();
-  if (nativeToken) {
+  if (isLocalApkEnvironment()) {
+    const { clientId, clientName } = getOrCreateClientIdentity();
+    const linked = getLinkedEmail();
+    const localUser: KingsUser = {
+      id: clientId,
+      email: linked || `${clientId}@local.preview`,
+      name: clientName || (linked ? linked.split('@')[0] : 'Jugador'),
+      role: 'member',
+      isPremium: true,
+    };
+    verifiedSessionUser = localUser;
+
     try {
-      const gRes = await fetch(`${BASE_PATH}/api/auth/google`, {
-        method: 'POST',
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3800);
+      const meRes = await fetch(getApiUrl(`${BASE_PATH}/api/me`), {
+        method: 'GET',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${nativeToken}`,
-        },
+        headers: authHeaders(),
+        signal: controller.signal,
       });
-      if (gRes.ok) {
-        const gData = (await gRes.json()) as {
-          authenticated?: boolean;
-          user?: KingsUser;
-          profile?: PartnerProfile;
-        };
-        if (gData.user && gData.profile) {
-          verifiedSessionUser = {
-            ...gData.user,
-            isPremium: true,
-          };
-          return {
-            user: verifiedSessionUser,
-            profile: gData.profile,
-          };
+      clearTimeout(timeout);
+      if (meRes.ok) {
+        const meData = (await meRes.json()) as { user: KingsUser; profile: PartnerProfile };
+        if (meData?.user) {
+          verifiedSessionUser = meData.user;
+          return { user: meData.user, profile: meData.profile };
         }
       }
     } catch {
-      // Fallback below
+      // Render might be waking up from sleep; ping health quietly and open lobby immediately
+      fetch(getApiUrl('/health'), { mode: 'cors' }).catch(() => {});
     }
+
+    return {
+      user: localUser,
+      profile: buildLocalFallbackProfile(localUser),
+    };
   }
 
   let verifiedUser: KingsUser | null = null;
@@ -195,7 +261,7 @@ export async function verifySession(): Promise<{
     // Fallback to local app endpoint
   }
 
-  const meRes = await fetch(`${BASE_PATH}/api/me`, {
+  const meRes = await fetch(getApiUrl(`${BASE_PATH}/api/me`), {
     method: 'GET',
     credentials: 'include',
     headers: authHeaders(),
@@ -212,7 +278,7 @@ export async function verifySession(): Promise<{
 }
 
 export async function fetchPartnerProfile(): Promise<PartnerProfile> {
-  const res = await fetch(`${BASE_PATH}/api/profile`, {
+  const res = await fetch(getApiUrl(`${BASE_PATH}/api/profile`), {
     credentials: 'include',
     headers: authHeaders(),
   });
@@ -220,12 +286,30 @@ export async function fetchPartnerProfile(): Promise<PartnerProfile> {
   return data.profile;
 }
 
+export async function hydrateServerProfileApi(
+  profile: PartnerProfile
+): Promise<PartnerProfile | null> {
+  try {
+    const res = await fetch(getApiUrl(`${BASE_PATH}/api/profile/hydrate`), {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders(),
+      body: JSON.stringify({ profile }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { profile?: PartnerProfile };
+    return data.profile || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function updateProfileDisplayNameApi(
   name: string
 ): Promise<{ profile: PartnerProfile; user: KingsUser }> {
   const clean = name.trim().slice(0, 22);
   setLocalPlayerName(clean);
-  const res = await fetch(`${BASE_PATH}/api/profile/name`, {
+  const res = await fetch(getApiUrl(`${BASE_PATH}/api/profile/name`), {
     method: 'POST',
     credentials: 'include',
     headers: authHeaders(),
@@ -243,7 +327,7 @@ export async function updateProfileDisplayNameApi(
 
 export async function logoutSession(): Promise<void> {
   try {
-    await fetch(`${BASE_PATH}/api/auth/logout`, {
+    await fetch(getApiUrl(`${BASE_PATH}/api/auth/logout`), {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders(),
@@ -263,7 +347,7 @@ export async function logoutSession(): Promise<void> {
 }
 
 export async function resetPartnerProfileApi(): Promise<PartnerProfile> {
-  const res = await fetch(`${BASE_PATH}/api/profile/reset`, {
+  const res = await fetch(getApiUrl(`${BASE_PATH}/api/profile/reset`), {
     method: 'POST',
     credentials: 'include',
     headers: authHeaders(),
@@ -273,7 +357,7 @@ export async function resetPartnerProfileApi(): Promise<PartnerProfile> {
 }
 
 export async function fetchOpenRooms(): Promise<RoomSummary[]> {
-  const res = await fetch(`${BASE_PATH}/api/rooms`, {
+  const res = await fetch(getApiUrl(`${BASE_PATH}/api/rooms`), {
     credentials: 'include',
     headers: authHeaders(),
   });
@@ -286,7 +370,7 @@ export async function createGameRoom(options: {
   fillWithBots: boolean;
   autoStart: boolean;
 }): Promise<TrucoGameState> {
-  const res = await fetch(`${BASE_PATH}/api/rooms`, {
+  const res = await fetch(getApiUrl(`${BASE_PATH}/api/rooms`), {
     method: 'POST',
     credentials: 'include',
     headers: authHeaders(),
@@ -298,7 +382,7 @@ export async function createGameRoom(options: {
 
 export async function leaveGameRoom(roomId: string): Promise<void> {
   try {
-    await fetch(`${BASE_PATH}/api/rooms/${encodeURIComponent(roomId)}/leave`, {
+    await fetch(getApiUrl(`${BASE_PATH}/api/rooms/${encodeURIComponent(roomId)}/leave`), {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders(),
@@ -309,11 +393,9 @@ export async function leaveGameRoom(roomId: string): Promise<void> {
   }
 }
 
-export const DIRECT_RENDER_HOST = 'trukings.onrender.com';
-
 export function getWebSocketHost(forceDirect = false): string {
   if (typeof window === 'undefined') return DIRECT_RENDER_HOST;
-  if (forceDirect) return DIRECT_RENDER_HOST;
+  if (forceDirect || isLocalApkEnvironment()) return DIRECT_RENDER_HOST;
 
   const currentHost = window.location.host;
   // When accessed via Kings Hub (kings.qzz.io), the reverse proxy does not support WebSocket upgrading

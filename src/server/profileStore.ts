@@ -173,6 +173,58 @@ export function updateProfileDisplayName(
   });
 }
 
+export function hydratePartnerProfile(
+  userId: string,
+  userEmail: string,
+  incoming: Partial<PartnerProfile>
+): PartnerProfile {
+  ensureLoaded();
+  const existing = getPartnerProfile(userId, userEmail);
+  const incomingPlayed = Number(incoming.matches_played || 0);
+  const incomingHands = Number(incoming.hands_observed || 0);
+  const incomingUpdated = Number(incoming.updated_at || 0);
+
+  const shouldHydrate =
+    (existing.matches_played === 0 && existing.hands_observed === 0 && (incomingPlayed > 0 || incomingHands > 0 || Boolean(incoming.display_name))) ||
+    incomingPlayed > existing.matches_played ||
+    incomingHands > existing.hands_observed ||
+    (incomingPlayed === existing.matches_played &&
+      incomingHands === existing.hands_observed &&
+      incomingUpdated > (existing.updated_at || 0));
+
+  if (!shouldHydrate) {
+    return existing;
+  }
+
+  const merged = normalizeProfile({
+    ...existing,
+    ...incoming,
+    matches_lost:
+      typeof incoming.matches_lost === 'number'
+        ? incoming.matches_lost
+        : Math.max(0, incomingPlayed - Number(incoming.matches_won ?? existing.matches_won ?? 0)),
+    userId: existing.userId,
+    userEmail: isRealEmail(userEmail)
+      ? userEmail
+      : isRealEmail(incoming.userEmail || '')
+        ? String(incoming.userEmail)
+        : existing.userEmail,
+    updated_at: Math.max(Date.now(), incomingUpdated),
+  });
+
+  memoryStore.set(existing.userId, merged);
+  if (isRealEmail(merged.userEmail)) {
+    const target = merged.userEmail.trim().toLowerCase();
+    for (const [key, entry] of memoryStore.entries()) {
+      if (key !== existing.userId && (entry.userEmail || '').trim().toLowerCase() === target) {
+        memoryStore.set(key, { ...merged, userId: key });
+      }
+    }
+  }
+  persistAll();
+  return merged;
+}
+
 export function resetPartnerProfile(userId: string, userEmail: string): PartnerProfile {
   ensureLoaded();
   const existing = memoryStore.get(userId);

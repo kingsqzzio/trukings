@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Bot, Check, Cloud, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
 import type { GameMode, KingsUser, PartnerProfile, RoomSummary } from '../shared/trucoTypes';
-import { type ActiveRoomInfo, setLocalPlayerName } from '../utils/apiClient';
+import { type ActiveRoomInfo, isLocalApkEnvironment, setLocalPlayerName } from '../utils/apiClient';
 import { SpanishCard } from './SpanishCard';
 
 interface LobbyViewProps {
@@ -46,9 +46,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     setDisplayName(user.name);
   }, [user.name]);
 
-  const isAndroidOrGoogleSession =
-    (typeof window !== 'undefined' && Boolean(window.TruKingsNative)) ||
-    user.id.startsWith('google_');
+  const isLocalApk = isLocalApkEnvironment();
 
   const persistName = async (candidate: string) => {
     const clean = candidate.trim().slice(0, 22);
@@ -144,21 +142,25 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          {onLogout && (
-            <button
-              type="button"
-              onClick={onLogout}
-              title="Cerrar sesión"
-              className="md:hidden inline-flex items-center gap-1 rounded-lg border border-red-400/35 bg-red-500/15 px-2.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Salir</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            title={linkedEmail ? `Sincronizado con ${linkedEmail}` : 'Vincular correo de Kings Hub'}
+            className={`md:hidden inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors ${
+              linkedEmail
+                ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                : 'border border-[#D4A843]/40 bg-[#D4A843]/15 text-[#F5C542] hover:bg-[#D4A843]/25'
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate max-w-[96px]">
+              {linkedEmail ? linkedEmail.split('@')[0] : 'Vincular'}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => onCreateRoom('2v2', true, true)}
-            className="rounded-lg bg-[#D4A843] px-4 py-2.5 text-sm font-semibold text-[#0B2419] transition-colors hover:bg-[#E4B956] whitespace-nowrap shrink-0"
+            className="rounded-lg bg-[#D4A843] px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#0B2419] transition-colors hover:bg-[#E4B956] whitespace-nowrap shrink-0"
           >
             Jugar Ahora
           </button>
@@ -199,6 +201,33 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             >
               <span>Reincorporarme a mi puesto</span>
               <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* APK Cloud Sync Prompt (ChronoTask style: local-first + optional email link) */}
+        {isLocalApk && !linkedEmail && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-[#0F2C1E] px-5 py-4 shadow-lg">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+                <Cloud className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[#F7F4EC]">
+                  Sincroniza tu cuenta con Kings Hub Web
+                </div>
+                <p className="text-xs text-[#BAC8C0]">
+                  Toca aquí para ingresar tu correo (ej. lissandro545@gmail.com) y recuperar tu historial y compañero bot desde Firestore.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-[#082015] hover:bg-emerald-400 whitespace-nowrap shrink-0"
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              <span>Vincular correo</span>
             </button>
           </div>
         )}

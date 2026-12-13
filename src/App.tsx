@@ -19,10 +19,12 @@ import {
   createGameRoom,
   fetchMyActiveRoom,
   fetchOpenRooms,
+  hydrateServerProfileApi,
   leaveGameRoom,
   logoutSession,
   resetPartnerProfileApi,
   saveActiveRoomCode,
+  setLocalPlayerName,
   updateProfileDisplayNameApi,
   verifySession,
 } from './utils/apiClient';
@@ -58,12 +60,18 @@ export default function App() {
   const lobbyWsRef = useRef<WebSocket | null>(null);
   const activeRoomRef = useRef<string | null>(null);
   const prevStateRef = useRef<TrucoGameState | null>(null);
+  const profileRef = useRef<PartnerProfile | null>(null);
+  const hydratedServerOnceRef = useRef<boolean>(false);
   const roomReconnectAttemptsRef = useRef(0);
   const intentionalCloseRef = useRef(false);
   const roomHeartbeatRef = useRef<NodeJS.Timeout | null>(null);
   const roomReconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lobbyReconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lobbyHeartbeatRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
 
   const showError = useCallback((msg: string) => {
     setErrorBanner(msg);
@@ -212,8 +220,28 @@ export default function App() {
             prevStateRef.current = next;
             setGameState(next);
             if (msg.partnerProfile) {
-              setProfile(msg.partnerProfile);
-              saveProfileToFirestore(msg.partnerProfile).catch(() => {});
+              const curr = profileRef.current;
+              const srv = msg.partnerProfile;
+              const serverIsBehind =
+                curr &&
+                (curr.matches_played > srv.matches_played ||
+                  curr.hands_observed > srv.hands_observed);
+
+              if (serverIsBehind && curr) {
+                if (!hydratedServerOnceRef.current) {
+                  hydratedServerOnceRef.current = true;
+                  hydrateServerProfileApi(curr).catch(() => {});
+                }
+              } else {
+                const progressed =
+                  !curr ||
+                  srv.hands_observed > curr.hands_observed ||
+                  srv.matches_played > curr.matches_played;
+                setProfile(srv);
+                if (progressed) {
+                  saveProfileToFirestore(srv).catch(() => {});
+                }
+              }
             }
           } else if (msg.type === 'room_expired') {
             closeSocket();
@@ -304,14 +332,33 @@ export default function App() {
         if (targetEmail) {
           fetchProfileFromFirestore(targetEmail)
             .then((cloudP) => {
-              if (cloudP && mounted) {
-                setProfile(cloudP);
-              } else if (p) {
+              if (!mounted) return;
+              if (cloudP) {
+                const cloudHasMore =
+                  !p ||
+                  cloudP.matches_played >= p.matches_played ||
+                  cloudP.hands_observed >= p.hands_observed;
+                if (cloudHasMore) {
+                  setProfile(cloudP);
+                  hydrateServerProfileApi(cloudP).catch(() => {});
+                  if (
+                    cloudP.display_name &&
+                    cloudP.display_name !== 'Jugador' &&
+                    cloudP.display_name !== 'Jugador Local' &&
+                    (u.name === 'Jugador' || u.name === 'Jugador Local' || u.name === targetEmail.split('@')[0])
+                  ) {
+                    setLocalPlayerName(cloudP.display_name);
+                    setUser((prev) => (prev ? { ...prev, name: cloudP.display_name! } : prev));
+                  }
+                } else if (p) {
+                  saveProfileToFirestore(p, targetEmail).catch(() => {});
+                }
+              } else if (p && (p.matches_played > 0 || p.hands_observed > 0)) {
                 saveProfileToFirestore(p, targetEmail).catch(() => {});
               }
             })
             .catch(() => {});
-        } else if (p) {
+        } else if (p && (p.matches_played > 0 || p.hands_observed > 0)) {
           saveProfileToFirestore(p).catch(() => {});
         }
 
@@ -351,12 +398,17 @@ export default function App() {
   useEffect(() => {
     if (!linkedEmail) return;
     const unsubscribe = subscribeToProfileFromFirestore(linkedEmail, (cloudProfile) => {
+      let shouldHydrate = false;
       setProfile((prev) => {
         if (!prev || (cloudProfile.updated_at && cloudProfile.updated_at > (prev.updated_at || 0))) {
+          shouldHydrate = true;
           return { ...prev, ...cloudProfile };
         }
         return prev;
       });
+      if (shouldHydrate) {
+        hydrateServerProfileApi(cloudProfile).catch(() => {});
+      }
     });
     return () => {
       unsubscribe();
@@ -570,19 +622,34 @@ export default function App() {
     try {
       const reset = await resetPartnerProfileApi();
       setProfile(reset);
+      saveProfileToFirestore(reset, linkedEmail || undefined).catch(() => {});
     } catch {
       showError('No se pudo reiniciar el perfil de IA.');
     }
   };
 
   const handleSaveDisplayName = async (name: string): Promise<boolean> => {
+    const clean = name.trim().slice(0, 22);
+    if (clean.length < 2) return false;
+    setLocalPlayerName(clean);
+    setUser((prev) => (prev ? { ...prev, name: clean } : prev));
     try {
-      const updated = await updateProfileDisplayNameApi(name);
+      const updated = await updateProfileDisplayNameApi(clean);
       setUser((prev) => (prev ? { ...prev, name: updated.user.name } : updated.user));
       setProfile(updated.profile);
-      saveProfileToFirestore(updated.profile).catch(() => {});
+      saveProfileToFirestore(updated.profile, linkedEmail || undefined).catch(() => {});
       return true;
     } catch {
+      if (profileRef.current) {
+        const localUpdated: PartnerProfile = {
+          ...profileRef.current,
+          display_name: clean,
+          updated_at: Date.now(),
+        };
+        setProfile(localUpdated);
+        saveProfileToFirestore(localUpdated, linkedEmail || undefined).catch(() => {});
+        return true;
+      }
       showError('No se pudo guardar tu nombre en el perfil.');
       return false;
     }
@@ -599,7 +666,7 @@ export default function App() {
             ...prev,
             email: canonical,
             name:
-              prev.name === 'Jugador' || prev.name.includes('@')
+              prev.name === 'Jugador' || prev.name === 'Jugador Local' || prev.name.includes('@')
                 ? canonical.split('@')[0]
                 : prev.name,
           }
@@ -610,9 +677,25 @@ export default function App() {
       const cloudP = await fetchProfileFromFirestore(canonical);
       if (cloudP) {
         setProfile(cloudP);
+        hydratedServerOnceRef.current = true;
+        hydrateServerProfileApi(cloudP).catch(() => {});
+        if (
+          cloudP.display_name &&
+          cloudP.display_name !== 'Jugador' &&
+          cloudP.display_name !== 'Jugador Local'
+        ) {
+          setLocalPlayerName(cloudP.display_name);
+          setUser((prev) => (prev ? { ...prev, name: cloudP.display_name! } : prev));
+        }
         showError(`¡Cuenta vinculada con ${canonical}! Perfil recuperado de Firestore.`);
       } else if (profile) {
-        await saveProfileToFirestore(profile, canonical);
+        const toSave: PartnerProfile = {
+          ...profile,
+          userEmail: canonical,
+          display_name: profile.display_name || user?.name || canonical.split('@')[0],
+        };
+        await saveProfileToFirestore(toSave, canonical);
+        hydrateServerProfileApi(toSave).catch(() => {});
         showError(`¡Cuenta vinculada con ${canonical}! Sincronización en la nube activa.`);
       }
     } catch {
