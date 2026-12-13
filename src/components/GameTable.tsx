@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Bot,
@@ -111,6 +111,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [raiseCustomFlorOpen, setRaiseCustomFlorOpen] = useState(false);
   const [raiseCustomFlorAmt, setRaiseCustomFlorAmt] = useState(3);
   const [nowTs, setNowTs] = useState(() => Date.now());
+  const bubbleSeenAtRef = useRef<Map<string, number>>(new Map());
   const [copiedCode, setCopiedCode] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -149,6 +150,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isLandscape = horizontalMode || !isPortraitViewport;
   const isCompactHeight = effectiveHeight < 520;
   const isMobilePortrait = !isLandscape && effectiveWidth < 640;
+  const isTallMobilePortrait = isMobilePortrait && effectiveHeight >= 780;
   const isCompactTable = effectiveWidth < 640 || isCompactHeight;
 
   const toggleHorizontalMode = () => {
@@ -207,11 +209,26 @@ export const GameTable: React.FC<GameTableProps> = ({
     state.bazaIndex,
   ]);
 
-  // Auto-refresh timestamp so canto speech bubbles disappear cleanly after ~2.4s
+  // Track bubble arrival with client clock to prevent device-vs-server clock skew from hiding replies
   useEffect(() => {
-    setNowTs(Date.now());
+    const now = Date.now();
+    const seen = bubbleSeenAtRef.current;
+    const activeKeys = new Set<string>();
+    for (const b of state.bubbles) {
+      const key = `${b.seat}:${b.timestamp}:${b.text}`;
+      activeKeys.add(key);
+      if (!seen.has(key)) {
+        seen.set(key, now);
+      }
+    }
+    for (const key of Array.from(seen.keys())) {
+      if (!activeKeys.has(key)) {
+        seen.delete(key);
+      }
+    }
+    setNowTs(now);
     if (state.bubbles.length === 0) return;
-    const id = setInterval(() => setNowTs(Date.now()), 450);
+    const id = setInterval(() => setNowTs(Date.now()), 400);
     return () => clearInterval(id);
   }, [state.bubbles]);
 
@@ -223,7 +240,14 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const getSeatBubble = (seatNum: number) => {
-    const list = state.bubbles.filter((b) => b.seat === seatNum && nowTs - b.timestamp < 3000);
+    const seen = bubbleSeenAtRef.current;
+    const list = state.bubbles.filter((b) => {
+      if (b.seat !== seatNum) return false;
+      const key = `${b.seat}:${b.timestamp}:${b.text}`;
+      const localArrival = seen.get(key) ?? nowTs;
+      const ttl = b.kind === 'reply' || b.kind === 'query' ? 6500 : 4200;
+      return nowTs - localArrival < ttl;
+    });
     return list[list.length - 1] || null;
   };
 
@@ -289,24 +313,33 @@ export const GameTable: React.FC<GameTableProps> = ({
     const isActiveTurn = state.phase === 'PLAYING' && state.turnSeat === seatIdx;
     const roleTag = getRoleTag(seatIdx);
 
+    const bubblePositionClass =
+      position === 'top'
+        ? 'top-full mt-1.5 left-1/2 -translate-x-1/2'
+        : position === 'left'
+          ? '-top-8 left-0'
+          : '-top-8 right-0';
+
     return (
       <div
         className={`relative flex ${
-          inlineLandscape ? 'flex-row items-center gap-1.5' : 'flex-col items-center gap-0.5 sm:gap-1'
+          inlineLandscape || (position === 'top' && isMobilePortrait)
+            ? 'flex-row items-center gap-2'
+            : 'flex-col items-center gap-0.5 sm:gap-1'
         } ${
           position === 'left' || position === 'right'
             ? isCompactTable
-              ? 'max-w-[110px]'
-              : 'w-32 sm:w-36'
+              ? 'w-full max-w-[175px]'
+              : 'w-36 sm:w-44'
             : ''
         }`}
       >
         {bubble && (
           <div
-            className={`pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 z-30 whitespace-nowrap max-w-[175px] truncate rounded-lg px-2 py-1 text-[10px] font-semibold shadow-lg ${
+            className={`pointer-events-none absolute ${bubblePositionClass} z-40 w-max max-w-[220px] sm:max-w-[250px] whitespace-normal text-center leading-tight rounded-lg px-2.5 py-1 text-[11px] font-bold shadow-2xl ${
               bubble.kind === 'query' || bubble.kind === 'reply'
-                ? 'border border-[#38BDF8]/60 bg-[#0E2A38] text-[#E0F2FE]'
-                : 'border border-[#F5C542]/70 bg-[#2B1D0A] text-[#FDE68A]'
+                ? 'border border-[#38BDF8]/75 bg-[#0C2736] text-[#E0F2FE]'
+                : 'border border-[#F5C542]/75 bg-[#2B1D0A] text-[#FDE68A]'
             }`}
           >
             {bubble.text}
@@ -500,27 +533,27 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   /**
    * Renders a player's persistent played-card stack directly in front of their seat.
-   * Cards cascade vertically so all 3 bazas stay clearly visible on both mobile and desktop.
+   * Uses larger 'sm' cards whenever vertical budget allows so played cards are clear on phones.
    */
   const renderPlayedStack = (seatIdx: number, compact = false) => {
     const s = state.seats[seatIdx];
     if (!s) return null;
     const isSelf = seatIdx === mySeatIdx;
-    const useXs = isCompactTable || compact;
-    const stepY = useXs ? 14 : 24;
-    const stepX = useXs ? 3 : 5;
+    const useXs = isCompactHeight || (isCompactTable && !isTallMobilePortrait) || (compact && isCompactHeight);
+    const stepY = useXs ? 13 : 15;
+    const stepX = useXs ? 3 : 4;
 
     return (
       <div className="flex flex-col items-center">
         <div
           className={`relative flex items-start justify-center ${
-            useXs ? 'h-[94px] w-[54px]' : 'h-[138px] w-[78px]'
+            useXs ? 'h-[104px] w-[60px]' : 'h-[126px] w-[72px]'
           }`}
         >
           {s.playedCards.length === 0 ? (
             <div
-              className={`mt-1 flex items-center justify-center rounded-md border border-dashed border-white/15 bg-black/15 text-[9px] text-[#9FB2A7]/65 ${
-                useXs ? 'h-[66px] w-[44px]' : 'h-[90px] w-[60px]'
+              className={`mt-1 flex items-center justify-center rounded-md border border-dashed border-white/15 bg-black/15 text-[10px] text-[#9FB2A7]/65 ${
+                useXs ? 'h-[78px] w-[52px]' : 'h-[96px] w-[64px]'
               }`}
             >
               <span className="max-w-[90%] truncate px-0.5">{s.name.split(' ')[0]}</span>
@@ -613,9 +646,16 @@ export const GameTable: React.FC<GameTableProps> = ({
     Boolean(state.pendingEnvido || state.pendingFlor || state.pendingTruco) ||
     mustSingFlorLey;
 
+  const partnerAnswerStandalone =
+    partnerAnswerForMe &&
+    !(partnerAnswerForMe.type === 'envido' && pendingEnvidoForMe) &&
+    !(partnerAnswerForMe.type === 'juego' && pendingTrucoForMe)
+      ? partnerAnswerForMe
+      : null;
+
   const hasFloatingBanner = Boolean(
     queryForMe ||
-      (partnerAnswerForMe && partnerAnswerForMe.type === 'juego' && !pendingTrucoForMe) ||
+      partnerAnswerStandalone ||
       pendingFlorForMe ||
       pendingEnvidoForMe ||
       pendingTrucoForMe ||
@@ -658,10 +698,20 @@ export const GameTable: React.FC<GameTableProps> = ({
     </div>
   );
 
-  // Reusable Hand Cards
-  const handCardSize = isCompactHeight ? 'sm' : isMobilePortrait ? 'md' : 'lg';
+  // Reusable Hand Cards (uses large cards on portrait phones with tall viewports)
+  const handCardSize = isCompactHeight
+    ? 'sm'
+    : isMobilePortrait
+      ? isTallMobilePortrait && effectiveWidth >= 370
+        ? 'lg'
+        : 'md'
+      : 'lg';
   const playerHandRow = (
-    <div className={`flex items-center justify-center ${isCompactTable ? 'gap-2' : 'gap-3'}`}>
+    <div
+      className={`flex items-center justify-center ${
+        isCompactHeight ? 'gap-2.5' : isMobilePortrait ? 'gap-3 sm:gap-4' : 'gap-4'
+      }`}
+    >
       {mySeat?.hand.map((card) => (
         <SpanishCard
           key={card.id}
@@ -862,9 +912,10 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      {partnerAnswerForMe && partnerAnswerForMe.type === 'juego' && !pendingTrucoForMe && (
-        <div className="rounded-lg border border-[#38BDF8]/55 bg-[#0C2736]/96 px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#E0F2FE] shadow-xl">
-          {partnerSeatObj?.name}: "{partnerAnswerForMe.answerText}"
+      {partnerAnswerStandalone && (
+        <div className="rounded-xl border border-[#38BDF8]/70 bg-[#0C2736]/96 px-3.5 py-2 text-xs font-bold text-[#E0F2FE] shadow-2xl text-center">
+          <span className="text-[#7DD3FC]">{partnerSeatObj?.name || 'Compañero'}:</span> &ldquo;
+          {partnerAnswerStandalone.answerText}&rdquo;
         </div>
       )}
 
@@ -1632,7 +1683,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         /* ACTIVE NO-SCROLL TABLE ARENA */
         <main
           className={`relative z-10 mx-auto flex w-full max-w-[1360px] flex-1 min-h-0 flex-col justify-between overflow-hidden ${
-            isCompactTable ? 'px-1.5 py-1' : 'px-4 py-1.5'
+            isCompactTable ? 'px-1 py-1' : 'px-4 py-1.5'
           }`}
         >
           {/* 1. TOP OPPONENT + FRONT STACK */}
@@ -1640,7 +1691,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             {state.dealerSeat === topSeatIdx && (
               <DealerDeckWithVira
                 vira={state.vira}
-                size={isCompactTable ? 'xs' : 'sm'}
+                size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
               />
             )}
             <div
@@ -1651,7 +1702,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               }`}
             >
               {renderOpponentSeat(topSeatIdx, 'top', isLandscape && isCompactHeight)}
-              {renderPlayedStack(topSeatIdx, true)}
+              {renderPlayedStack(topSeatIdx, !isTallMobilePortrait)}
             </div>
           </div>
 
@@ -1661,7 +1712,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               isMobilePortrait
                 ? centerArenaStatus
                   ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1'
-                  : 'grid grid-cols-2 items-center gap-2'
+                  : 'grid grid-cols-2 items-center gap-1.5'
                 : 'flex items-center justify-between gap-2 sm:gap-5'
             }`}
           >
@@ -1676,7 +1727,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <DealerDeckWithVira vira={state.vira} size="xs" />
                 )}
                 {renderOpponentSeat(leftSeatIdx, 'left')}
-                {renderPlayedStack(leftSeatIdx, true)}
+                {renderPlayedStack(leftSeatIdx, !isTallMobilePortrait)}
                 {isMobilePortrait && state.dealerSeat === leftSeatIdx && (
                   <DealerDeckWithVira vira={state.vira} size="xs" />
                 )}
@@ -1702,9 +1753,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                 {isMobilePortrait && state.dealerSeat === rightSeatIdx && (
                   <DealerDeckWithVira vira={state.vira} size="xs" />
                 )}
-                {!isMobilePortrait && renderPlayedStack(rightSeatIdx, true)}
+                {!isMobilePortrait && renderPlayedStack(rightSeatIdx, !isTallMobilePortrait)}
                 {renderOpponentSeat(rightSeatIdx, 'right')}
-                {isMobilePortrait && renderPlayedStack(rightSeatIdx, true)}
+                {isMobilePortrait && renderPlayedStack(rightSeatIdx, !isTallMobilePortrait)}
                 {!isMobilePortrait && state.dealerSeat === rightSeatIdx && (
                   <DealerDeckWithVira vira={state.vira} size="xs" />
                 )}
@@ -1715,13 +1766,13 @@ export const GameTable: React.FC<GameTableProps> = ({
           </div>
 
           {/* 3. BOTTOM HUMAN ZONE: Floating Decisions + Your Played Stack + Hand + Action Tray */}
-          <div className="relative flex flex-col items-center gap-1 shrink-0">
+          <div className="relative flex flex-col items-center gap-1 shrink-0 w-full">
             {/* Floating Bubble for Player's own latest canto */}
             {(() => {
               const myBubble = getSeatBubble(mySeatIdx);
               return myBubble ? (
                 <div
-                  className={`pointer-events-none z-30 max-w-[230px] rounded-lg px-3 py-1 text-center text-[11px] font-bold shadow-xl ${
+                  className={`pointer-events-none z-30 max-w-[260px] rounded-lg px-3 py-1 text-center text-xs font-bold shadow-xl ${
                     myBubble.kind === 'query' || myBubble.kind === 'reply'
                       ? 'border border-[#38BDF8]/60 bg-[#0E2A38] text-[#E0F2FE]'
                       : 'border border-[#F5C542] bg-[#2B1D0A] text-[#FDE68A]'
@@ -1762,11 +1813,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               /* PORTRAIT MOBILE & DESKTOP TRAY: Your Played Stack above Hand + Action Tray */
               <>
                 <div className="flex items-center justify-center gap-3 sm:gap-5">
-                  {renderPlayedStack(mySeatIdx, isCompactTable)}
+                  {renderPlayedStack(mySeatIdx, isCompactTable && !isTallMobilePortrait)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira
                       vira={state.vira}
-                      size={isCompactTable ? 'xs' : 'sm'}
+                      size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
                     />
                   )}
                 </div>
@@ -1775,12 +1826,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                   className={`flex w-full max-w-4xl rounded-xl border border-white/10 bg-[#0B2117]/92 backdrop-blur-xs ${
                     isLandscape
                       ? 'flex-row items-end justify-between gap-3 px-4 py-2.5'
-                      : 'flex-col items-center gap-1.5 px-2.5 py-2'
+                      : 'flex-col items-center gap-2 px-2 py-2'
                   }`}
                 >
                   <div
                     className={`flex flex-col items-center gap-1.5 ${
-                      isLandscape ? 'items-start' : ''
+                      isLandscape ? 'items-start' : 'w-full'
                     }`}
                   >
                     {playerInfoStrip}

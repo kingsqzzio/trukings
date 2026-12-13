@@ -18,11 +18,11 @@ interface SpanishCardProps {
 const CARD_BACK_URL = '/trukings/src/assets/images/spanish_card_back_1796098079303.jpg';
 
 const SIZE_CLASSES = {
-  xxs: 'w-7 h-10.5 sm:w-8 sm:h-12 rounded',
-  xs: 'w-11 h-16.5 sm:w-12 sm:h-18 rounded-md',
-  sm: 'w-14 h-21 sm:w-16 sm:h-24 rounded-lg',
-  md: 'w-17 h-25.5 sm:w-22 sm:h-33 rounded-xl',
-  lg: 'w-19 h-28.5 sm:w-26 sm:h-39 rounded-xl',
+  xxs: 'w-8 h-12 sm:w-9 sm:h-13.5 rounded',
+  xs: 'w-13 h-19.5 sm:w-14 sm:h-21 rounded-md',
+  sm: 'w-16 h-24 sm:w-18 sm:h-27 rounded-lg',
+  md: 'w-22 h-33 sm:w-24 sm:h-36 rounded-xl',
+  lg: 'w-24 h-36 sm:w-28 sm:h-42 rounded-xl',
 };
 
 const SUIT_COLORS: Record<Suit, { primary: string; secondary: string; text: string }> = {
