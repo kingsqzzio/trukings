@@ -46,11 +46,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Build TruKings Web Bundle for local APK WebView
         run: |
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
           npm run build
           rm -rf android/app/src/main/assets/trukings
           mkdir -p android/app/src/main/assets/trukings
