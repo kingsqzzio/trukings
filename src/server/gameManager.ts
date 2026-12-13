@@ -49,6 +49,7 @@ interface InternalRoom {
   clients: Map<string, Set<WebSocket>>;
   botTimer: NodeJS.Timeout | null;
   peekTimer: NodeJS.Timeout | null;
+  handFinishTimer: NodeJS.Timeout | null;
   matchEndCleanupTimer: NodeJS.Timeout | null;
   queryWaitUntil: number;
   lastCantoAt: number;
@@ -181,6 +182,7 @@ export function createRoom(
     bubbles: [],
     logs: [],
     handSummary: null,
+    handReviewUntil: null,
     matchWinnerTeam: null,
     handNumber: 0,
     peekReadySeats: [],
@@ -194,6 +196,7 @@ export function createRoom(
     clients: new Map(),
     botTimer: null,
     peekTimer: null,
+    handFinishTimer: null,
     matchEndCleanupTimer: null,
     queryWaitUntil: 0,
     lastCantoAt: 0,
@@ -581,6 +584,10 @@ function clearRoomTimers(room: InternalRoom) {
     clearTimeout(room.peekTimer);
     room.peekTimer = null;
   }
+  if (room.handFinishTimer) {
+    clearTimeout(room.handFinishTimer);
+    room.handFinishTimer = null;
+  }
   if (room.matchEndCleanupTimer) {
     clearTimeout(room.matchEndCleanupTimer);
     room.matchEndCleanupTimer = null;
@@ -617,6 +624,7 @@ function startNewHand(room: InternalRoom) {
   state.teamDirectives = [null, null];
   state.bubbles = [];
   state.handSummary = null;
+  state.handReviewUntil = null;
   state.peekReadySeats = [];
 
   room.savedPendingTruco = null;
@@ -737,9 +745,7 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
 
   if (team0HasFlor || team1HasFlor) {
     if (team0HasFlor && team1HasFlor) {
-      // Both teams have Flor -> compare highest Flor envite points in Mano order and show both teams' Flor cards
-      let bestFlor = -1;
-      let winnerTeam: TeamId = state.acceptedFlor?.calledByTeam ?? getTeamForSeat(state.manoSeat);
+      // Both teams have Flor -> Mano presents first; second team only shows if strictly higher ("Son buenas" otherwise)
       let best0 = -1;
       let bestSeat0 = team0FlorSeats[0].seat;
       let best1 = -1;
@@ -756,40 +762,36 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
           best1 = s.florPoints;
           bestSeat1 = seatIdx;
         }
-        if (s.florPoints > bestFlor) {
-          bestFlor = s.florPoints;
-          winnerTeam = s.team;
-        }
       }
 
-      const seat0 = state.seats[bestSeat0];
-      const seat1 = state.seats[bestSeat1];
-      const winnerEntry: RevealedEnviteEntry = {
-        kind: 'flor',
-        seat: (winnerTeam === 0 ? seat0 : seat1).seat,
-        name: (winnerTeam === 0 ? seat0 : seat1).name,
-        team: winnerTeam,
-        points: winnerTeam === 0 ? best0 : best1,
-        cards: [
-          ...(winnerTeam === 0 ? seat0 : seat1).playedCards.map((p) => p.card),
-          ...(winnerTeam === 0 ? seat0 : seat1).hand,
-        ],
-        isWinner: true,
-      };
-      const loserEntry: RevealedEnviteEntry = {
-        kind: 'flor',
-        seat: (winnerTeam === 0 ? seat1 : seat0).seat,
-        name: (winnerTeam === 0 ? seat1 : seat0).name,
-        team: winnerTeam === 0 ? 1 : 0,
-        points: winnerTeam === 0 ? best1 : best0,
-        cards: [
-          ...(winnerTeam === 0 ? seat1 : seat0).playedCards.map((p) => p.card),
-          ...(winnerTeam === 0 ? seat1 : seat0).hand,
-        ],
-        isWinner: false,
-      };
+      const firstTeam = getTeamForSeat(state.manoSeat);
+      const secondTeam = (firstTeam === 0 ? 1 : 0) as TeamId;
+      const firstSeat = firstTeam === 0 ? state.seats[bestSeat0] : state.seats[bestSeat1];
+      const secondSeat = secondTeam === 0 ? state.seats[bestSeat0] : state.seats[bestSeat1];
+      const firstScore = firstTeam === 0 ? best0 : best1;
+      const secondScore = secondTeam === 0 ? best0 : best1;
+      const secondBeatFirst = secondScore > firstScore;
+      const winnerTeam = secondBeatFirst ? secondTeam : firstTeam;
+      const bestFlor = secondBeatFirst ? secondScore : firstScore;
+      const loserFlor = secondBeatFirst ? firstScore : secondScore;
 
-      const loserFlor = winnerTeam === 0 ? best1 : best0;
+      const buildFlorEntry = (s: PlayerSeat, points: number, isWinner: boolean): RevealedEnviteEntry => ({
+        kind: 'flor',
+        seat: s.seat,
+        name: s.name,
+        team: s.team,
+        points,
+        cards: [...s.playedCards.map((p) => p.card), ...s.hand],
+        isWinner,
+      });
+
+      const revealedEnvites: RevealedEnviteEntry[] = secondBeatFirst
+        ? [
+            buildFlorEntry(firstSeat, firstScore, false),
+            buildFlorEntry(secondSeat, secondScore, true),
+          ]
+        : [buildFlorEntry(firstSeat, firstScore, true)];
+
       const faltaPts = calculateFaltaPoints(state.scores);
       const isFalta = Boolean(state.acceptedFlor?.isFalta || state.acceptedEnvido?.isFalta);
       const baseFlorStake = state.acceptedFlor ? state.acceptedFlor.stake : 3;
@@ -807,7 +809,7 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
       const matchEnded = awardPoints(room, winnerTeam, totalPts, label);
       return {
         matchEnded,
-        revealedEnvites: [winnerEntry, loserEntry],
+        revealedEnvites,
       };
     } else {
       // Only one team has Flor -> Flor wins and cancels ordinary Envido
@@ -850,10 +852,10 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
     }
   }
 
-  // Neither team has active Flor -> resolve accepted Envido if any and show BOTH teams' Envido cards!
+  // Neither team has active Flor -> resolve accepted Envido ("Quiero" al envite).
+  // Mano presents first; the rival ONLY shows their Envido (and any passed card needed for it)
+  // if their score is STRICTLY GREATER than the presented score (otherwise "Son buenas").
   if (state.acceptedEnvido) {
-    let bestScore = -1;
-    let winnerTeam: TeamId = state.acceptedEnvido.calledByTeam;
     let best0 = -1;
     let bestSeatIdx0: number | null = null;
     let best1 = -1;
@@ -870,31 +872,57 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
         best1 = seat.envidoPoints;
         bestSeatIdx1 = seatIdx;
       }
-      if (seat.envidoPoints > bestScore) {
-        bestScore = seat.envidoPoints;
-        winnerTeam = seat.team;
-      }
     }
 
     const buildEnvidoEntry = (seatIdx: number, isWinner: boolean): RevealedEnviteEntry => {
       const s = state.seats[seatIdx];
       const fullCards = [...s.playedCards.map((p) => p.card), ...s.hand];
+      const hiddenCardIds = new Set<string>([
+        ...s.playedCards.filter((p) => p.faceDown).map((p) => p.card.id),
+        ...s.hand.map((c) => c.id),
+      ]);
       return {
         kind: 'envido',
         seat: s.seat,
         name: s.name,
         team: s.team,
         points: s.envidoPoints,
-        cards: getBestEnvidoCards(fullCards, state.vira),
+        cards: getBestEnvidoCards(fullCards, state.vira, hiddenCardIds),
         isWinner,
       };
     };
 
+    const firstTeam = getTeamForSeat(state.manoSeat);
+    const secondTeam = (firstTeam === 0 ? 1 : 0) as TeamId;
+    const firstIdx = firstTeam === 0 ? bestSeatIdx0 : bestSeatIdx1;
+    const secondIdx = secondTeam === 0 ? bestSeatIdx0 : bestSeatIdx1;
+    const firstScore = firstTeam === 0 ? best0 : best1;
+    const secondScore = secondTeam === 0 ? best0 : best1;
+
     const revealedEnvites: RevealedEnviteEntry[] = [];
-    const winIdx = winnerTeam === 0 ? bestSeatIdx0 : bestSeatIdx1;
-    const loseIdx = winnerTeam === 0 ? bestSeatIdx1 : bestSeatIdx0;
-    if (winIdx !== null) revealedEnvites.push(buildEnvidoEntry(winIdx, true));
-    if (loseIdx !== null) revealedEnvites.push(buildEnvidoEntry(loseIdx, false));
+    let winnerTeam: TeamId = state.acceptedEnvido.calledByTeam;
+    let bestScore = 0;
+
+    if (firstIdx !== null && secondIdx !== null) {
+      if (secondScore > firstScore) {
+        winnerTeam = secondTeam;
+        bestScore = secondScore;
+        revealedEnvites.push(buildEnvidoEntry(firstIdx, false));
+        revealedEnvites.push(buildEnvidoEntry(secondIdx, true));
+      } else {
+        winnerTeam = firstTeam;
+        bestScore = firstScore;
+        revealedEnvites.push(buildEnvidoEntry(firstIdx, true));
+      }
+    } else if (firstIdx !== null) {
+      winnerTeam = firstTeam;
+      bestScore = firstScore;
+      revealedEnvites.push(buildEnvidoEntry(firstIdx, true));
+    } else if (secondIdx !== null) {
+      winnerTeam = secondTeam;
+      bestScore = secondScore;
+      revealedEnvites.push(buildEnvidoEntry(secondIdx, true));
+    }
 
     const pts = state.acceptedEnvido.isFalta
       ? calculateFaltaPoints(state.scores)
@@ -911,9 +939,31 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
   return { matchEnded: false, revealedEnvites: [] };
 }
 
+const HAND_REVIEW_DELAY_MS = 5000;
+
+function scheduleHandResolution(
+  room: InternalRoom,
+  winnerTeam: TeamId,
+  reason: string,
+  trucoPoints: number
+) {
+  clearRoomTimers(room);
+  const { state } = room;
+  state.phase = 'HAND_REVIEW';
+  state.handReviewUntil = Date.now() + HAND_REVIEW_DELAY_MS;
+  state.activeQuery = null;
+
+  room.handFinishTimer = setTimeout(() => {
+    room.handFinishTimer = null;
+    if (!rooms.has(state.roomId) || state.phase !== 'HAND_REVIEW') return;
+    finishHand(room, winnerTeam, reason, trucoPoints);
+  }, HAND_REVIEW_DELAY_MS);
+}
+
 function finishHand(room: InternalRoom, winnerTeam: TeamId, reason: string, trucoPoints: number) {
   clearRoomTimers(room);
   const { state } = room;
+  state.handReviewUntil = null;
 
   // 1. Settle deferred Flor & Envido first (official Venezuelan Truco scoring order)
   const { matchEnded: matchEndedByEnvite, revealedEnvites } =
@@ -1048,7 +1098,7 @@ function advanceTurnAfterCardPlay(room: InternalRoom) {
       const pts = getTrucoAcceptPoints(state.trucoLevel, state.scores);
       const label =
         state.trucoLevel === 0 ? 'Mano ganada' : getTrucoLabel(state.trucoLevel);
-      finishHand(room, handWinner, label, pts);
+      scheduleHandResolution(room, handWinner, label, pts);
       return;
     }
 
@@ -1653,6 +1703,14 @@ function applyActionInternal(
     state.pendingFlor = null;
     addBubble(room, seatIdx, 'No quiero', 'canto');
     const matchEnded = awardPoints(room, calledByTeam, declineStake, 'Envite de Flor rechazado');
+    if (matchEnded && !state.handSummary) {
+      state.handSummary = {
+        winnerTeam: calledByTeam,
+        reason: 'Envite de Flor rechazado',
+        pointsAwarded: [...room.handPointsAwarded],
+        revealedEnvites: [],
+      };
+    }
     if (!matchEnded && room.savedPendingTruco) {
       state.pendingTruco = room.savedPendingTruco;
       room.savedPendingTruco = null;
@@ -1835,6 +1893,14 @@ function applyActionInternal(
 
     addBubble(room, seatIdx, 'No quiero', 'canto');
     const matchEnded = awardPoints(room, calledByTeam, declineStake, 'Envido rechazado');
+    if (matchEnded && !state.handSummary) {
+      state.handSummary = {
+        winnerTeam: calledByTeam,
+        reason: 'Envido rechazado',
+        pointsAwarded: [...room.handPointsAwarded],
+        revealedEnvites: [],
+      };
+    }
 
     if (!matchEnded && room.savedPendingTruco) {
       state.pendingTruco = room.savedPendingTruco;

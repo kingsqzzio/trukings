@@ -112,6 +112,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [raiseCustomFlorAmt, setRaiseCustomFlorAmt] = useState(3);
   const [nowTs, setNowTs] = useState(() => Date.now());
   const bubbleSeenAtRef = useRef<Map<string, number>>(new Map());
+  const [reviewSecondsLeft, setReviewSecondsLeft] = useState(5);
   const [copiedCode, setCopiedCode] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -231,6 +232,22 @@ export const GameTable: React.FC<GameTableProps> = ({
     const id = setInterval(() => setNowTs(Date.now()), 400);
     return () => clearInterval(id);
   }, [state.bubbles]);
+
+  // Client-clock 5s countdown while all played rounds remain visible on the table
+  useEffect(() => {
+    if (state.phase !== 'HAND_REVIEW') {
+      setReviewSecondsLeft(5);
+      return;
+    }
+    const startedAt = Date.now();
+    setReviewSecondsLeft(5);
+    const intervalId = setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const left = Math.max(1, Math.min(5, Math.ceil((5000 - elapsed) / 1000)));
+      setReviewSecondsLeft(left);
+    }, 200);
+    return () => clearInterval(intervalId);
+  }, [state.phase, state.handNumber]);
 
   const copyRoomCode = () => {
     const inviteUrl = getShareInviteUrl(state.roomCode);
@@ -541,7 +558,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     const isSelf = seatIdx === mySeatIdx;
     const useXs = isCompactHeight || (isCompactTable && !isTallMobilePortrait) || (compact && isCompactHeight);
     const stepY = useXs ? 13 : 15;
-    const stepX = useXs ? 3 : 4;
+    const stepX = state.phase === 'HAND_REVIEW' ? (useXs ? 10 : 14) : useXs ? 3 : 4;
 
     return (
       <div className="flex flex-col items-center">
@@ -654,7 +671,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       : null;
 
   const hasFloatingBanner = Boolean(
-    queryForMe ||
+    state.phase === 'HAND_REVIEW' ||
+      queryForMe ||
       partnerAnswerStandalone ||
       pendingFlorForMe ||
       pendingEnvidoForMe ||
@@ -1321,6 +1339,30 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           );
         })()}
+
+      {state.phase === 'HAND_REVIEW' && (
+        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#D4A843]/75 bg-[#0C2418]/95 px-3 py-1.5 shadow-2xl">
+          <div className="flex items-center gap-1">
+            {state.bazaWinners.map((w, idx) => (
+              <span
+                key={idx}
+                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                  w === 'parda'
+                    ? 'bg-slate-600/70 text-slate-100'
+                    : w === myTeam
+                      ? 'bg-[#10B981]/30 text-[#6EE7B7] border border-[#10B981]/50'
+                      : 'bg-[#F59E0B]/25 text-[#FDE68A] border border-[#F59E0B]/45'
+                }`}
+              >
+                R{idx + 1}: {w === 'parda' ? 'Parda' : w === myTeam ? 'Nos.' : 'Ellos'}
+              </span>
+            ))}
+          </div>
+          <span className="font-mono-tabular text-[11px] sm:text-xs font-bold text-[#F5C542]">
+            Resultados en {reviewSecondsLeft}s…
+          </span>
+        </div>
+      )}
     </div>
   );
 
@@ -1909,13 +1951,17 @@ export const GameTable: React.FC<GameTableProps> = ({
               ))}
             </div>
 
-            {/* Revealed Envite / Flor of BOTH competing players/teams */}
+            {/* Revealed Envite / Flor (only shown when accepted; rival only shows if strictly greater than presented) */}
             {state.handSummary.revealedEnvites && state.handSummary.revealedEnvites.length > 0 ? (
               <div className="flex flex-col gap-2.5 rounded-xl border border-[#D4A843]/35 bg-[#0D251A] p-3 sm:p-4">
                 <div className="text-xs font-semibold text-[#F5C542]">
                   {state.handSummary.revealedEnvites.some((e) => e.kind === 'flor')
-                    ? 'Cartas de Flor en disputa'
-                    : 'Cartas del Envite (ambos equipos)'}
+                    ? state.handSummary.revealedEnvites.length > 1
+                      ? 'Cartas de Flor en disputa'
+                      : 'Flor ganadora'
+                    : state.handSummary.revealedEnvites.length > 1
+                      ? 'Cartas del Envite (se superó el envite presentado)'
+                      : 'Envite presentado («Son buenas» del rival)'}
                 </div>
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   {state.handSummary.revealedEnvites.map((entry, idx) => (
@@ -1949,11 +1995,24 @@ export const GameTable: React.FC<GameTableProps> = ({
                       </div>
                     </div>
                   ))}
+                  {state.handSummary.revealedEnvites.length === 1 &&
+                    state.handSummary.revealedEnvites[0].kind === 'envido' && (
+                      <div className="flex flex-col justify-center rounded-lg border border-white/10 bg-[#0A1E15] p-3 text-xs text-[#CBD8D1]">
+                        <span className="font-semibold text-[#E3ECE7]">
+                          {state.handSummary.revealedEnvites[0].team === myTeam
+                            ? 'Ellos dijeron «Son buenas»'
+                            : 'Nosotros dijimos «Son buenas»'}
+                        </span>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[#9FB2A7]">
+                          Al no superar los {state.handSummary.revealedEnvites[0].points} pts presentados, sus cartas pasadas u ocultas no se muestran.
+                        </p>
+                      </div>
+                    )}
                 </div>
               </div>
             ) : (
               <p className="rounded-xl border border-white/10 bg-[#0D251A] px-3 py-2.5 text-xs text-[#CBD8D1]">
-                Sin envite querido ni flor: las cartas no jugadas o volteadas permanecen reservadas.
+                Sin envite querido ni flor: las cartas pasadas o no jugadas permanecen ocultas.
               </p>
             )}
 

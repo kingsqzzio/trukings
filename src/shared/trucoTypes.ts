@@ -14,6 +14,7 @@ export type HandPhase =
   | 'LOBBY'
   | 'DEALING_PEEK'
   | 'PLAYING'
+  | 'HAND_REVIEW'
   | 'HAND_END'
   | 'MATCH_END';
 
@@ -232,6 +233,7 @@ export interface TrucoGameState {
   bubbles: SpeechBubble[];
   logs: HandEventLog[];
   handSummary: HandResultSummary | null;
+  handReviewUntil?: number | null;
   matchWinnerTeam: TeamId | null;
   handNumber: number;
   peekReadySeats: number[];

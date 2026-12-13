@@ -176,9 +176,15 @@ export function calculateEnvido(cards: Card[], vira: Card | null): number {
 
 /**
  * Returns ONLY the exact subset of cards (1 or 2 cards) that form the player's highest Envido score.
+ * When multiple combinations yield the same score, prefers already-visible cards over passed/unplayed ones.
  */
-export function getBestEnvidoCards(cards: Card[], vira: Card | null): Card[] {
+export function getBestEnvidoCards(
+  cards: Card[],
+  vira: Card | null,
+  hiddenCardIds?: Set<string>
+): Card[] {
   if (cards.length === 0) return [];
+  const isHidden = (c: Card) => (hiddenCardIds?.has(c.id) ? 1 : 0);
 
   const pericoIdx = cards.findIndex((c) => isPerico(c, vira));
   const pericaIdx = cards.findIndex((c) => isPerica(c, vira));
@@ -186,11 +192,14 @@ export function getBestEnvidoCards(cards: Card[], vira: Card | null): Card[] {
   if (pericoIdx !== -1) {
     let bestOtherIdx = -1;
     let bestVal = -1;
+    let bestPenalty = 99;
     for (let i = 0; i < cards.length; i++) {
       if (i === pericoIdx) continue;
       const val = 30 + (i === pericaIdx ? 0 : envidoFaceValue(cards[i]));
-      if (val > bestVal) {
+      const penalty = isHidden(cards[i]);
+      if (val > bestVal || (val === bestVal && penalty < bestPenalty)) {
         bestVal = val;
+        bestPenalty = penalty;
         bestOtherIdx = i;
       }
     }
@@ -200,11 +209,14 @@ export function getBestEnvidoCards(cards: Card[], vira: Card | null): Card[] {
   if (pericaIdx !== -1) {
     let bestOtherIdx = -1;
     let bestVal = -1;
+    let bestPenalty = 99;
     for (let i = 0; i < cards.length; i++) {
       if (i === pericaIdx) continue;
       const val = 29 + envidoFaceValue(cards[i]);
-      if (val > bestVal) {
+      const penalty = isHidden(cards[i]);
+      if (val > bestVal || (val === bestVal && penalty < bestPenalty)) {
         bestVal = val;
+        bestPenalty = penalty;
         bestOtherIdx = i;
       }
     }
@@ -213,20 +225,29 @@ export function getBestEnvidoCards(cards: Card[], vira: Card | null): Card[] {
 
   let bestPair: [Card, Card] | null = null;
   let bestPairVal = -1;
+  let bestPairPenalty = 99;
   let bestSingle: Card = cards[0];
   let bestSingleVal = envidoFaceValue(cards[0]);
+  let bestSinglePenalty = isHidden(cards[0]);
 
   for (let i = 0; i < cards.length; i++) {
     const sv = envidoFaceValue(cards[i]);
-    if (sv > bestSingleVal) {
+    const sp = isHidden(cards[i]);
+    if (sv > bestSingleVal || (sv === bestSingleVal && sp < bestSinglePenalty)) {
       bestSingleVal = sv;
+      bestSinglePenalty = sp;
       bestSingle = cards[i];
     }
     for (let j = i + 1; j < cards.length; j++) {
       if (cards[i].suit === cards[j].suit) {
         const pairVal = 20 + envidoFaceValue(cards[i]) + envidoFaceValue(cards[j]);
-        if (pairVal > bestPairVal) {
+        const pairPenalty = isHidden(cards[i]) + isHidden(cards[j]);
+        if (
+          pairVal > bestPairVal ||
+          (pairVal === bestPairVal && pairPenalty < bestPairPenalty)
+        ) {
           bestPairVal = pairVal;
+          bestPairPenalty = pairPenalty;
           bestPair = [cards[i], cards[j]];
         }
       }
