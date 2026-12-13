@@ -29,7 +29,12 @@ import {
   updateProfileDisplayNameApi,
   verifySession,
 } from './utils/apiClient';
-import { soundFx } from './utils/soundFx';
+import { getBotPersonality } from './shared/botPersonalities';
+import {
+  inferVoiceGenderFromName,
+  resolveLocalUserVoiceGender,
+  soundFx,
+} from './utils/soundFx';
 import {
   clearLinkedEmail,
   fetchProfileFromFirestore,
@@ -202,7 +207,18 @@ export default function App() {
               if (freshBubbles.length > 0) {
                 soundFx.playCanto();
                 const latest = freshBubbles[freshBubbles.length - 1];
-                soundFx.speakCanto(latest.text);
+                if (latest.text !== 'Respondió al compañero') {
+                  const speakerSeat = next.seats[latest.seat];
+                  const gender = speakerSeat?.isBot
+                    ? getBotPersonality(speakerSeat.botPersonalityId).gender
+                    : speakerSeat?.id === user?.id
+                      ? resolveLocalUserVoiceGender(speakerSeat.name)
+                      : inferVoiceGenderFromName(speakerSeat?.name || latest.playerName);
+                  soundFx.speakCanto(latest.text, {
+                    gender,
+                    speakerId: speakerSeat?.botPersonalityId || speakerSeat?.id || String(latest.seat),
+                  });
+                }
               }
 
               if (prev.phase !== 'MATCH_END' && next.phase === 'MATCH_END') {

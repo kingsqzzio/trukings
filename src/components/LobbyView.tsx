@@ -2,6 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Bot, Check, Cloud, Download, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
 import type { GameMode, KingsUser, PartnerProfile, RoomSummary } from '../shared/trucoTypes';
 import { type ActiveRoomInfo, isLocalApkEnvironment, setLocalPlayerName } from '../utils/apiClient';
+import {
+  getUserVoicePreference,
+  inferVoiceGenderFromName,
+  setUserVoicePreference,
+  soundFx,
+  type UserVoicePreference,
+} from '../utils/soundFx';
 import { SpanishCard } from './SpanishCard';
 
 interface LobbyViewProps {
@@ -43,6 +50,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const [displayName, setDisplayName] = useState(user.name);
   const [savingName, setSavingName] = useState(false);
   const [nameSaved, setNameSaved] = useState(false);
+  const [voicePref, setVoicePref] = useState<UserVoicePreference>(() => getUserVoicePreference());
 
   useEffect(() => {
     setDisplayName(user.name);
@@ -344,6 +352,43 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       Guardado en perfil
                     </span>
                   )}
+                </div>
+
+                {/* Voice Gender Selector (Auto / Hombre / Mujer) */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-medium text-[#BAC8C0] whitespace-nowrap">Tu voz:</span>
+                  <div className="flex rounded-lg border border-white/15 bg-[#0B2016] p-0.5 text-[11px] font-semibold">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'male', label: 'Hombre' },
+                        { id: 'female', label: 'Mujer' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setVoicePref(opt.id);
+                          setUserVoicePreference(opt.id);
+                          soundFx.unlock();
+                          const resolved =
+                            opt.id === 'auto' ? inferVoiceGenderFromName(displayName) : opt.id;
+                          soundFx.speakCanto('¡Envido!', {
+                            gender: resolved,
+                            speakerId: user.id,
+                          });
+                        }}
+                        className={`rounded-md px-2 py-1 transition-colors whitespace-nowrap ${
+                          voicePref === opt.id
+                            ? 'bg-[#D4A843] text-[#0B2419]'
+                            : 'text-[#C8D4CD] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Mobile quick actions so Reglamento, Perfil IA y Actualizaciones APK are directly accessible on phones */}

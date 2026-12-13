@@ -1,6 +1,216 @@
+export type VoiceGender = 'male' | 'female';
+export type UserVoicePreference = 'auto' | VoiceGender;
+
+const VOICE_PREF_KEY = 'trukings_voice_gender';
+
+const MALE_EXCEPTIONS_ENDING_IN_A = new Set([
+  'luca',
+  'borja',
+  'joshua',
+  'josua',
+  'nikola',
+  'nicola',
+  'mustafa',
+  'elias',
+  'garcia',
+  'mendoza',
+  'bautista',
+  'evangelista',
+]);
+
+const FEMALE_SPECIAL_NAMES = new Set([
+  'carmen',
+  'beatriz',
+  'raquel',
+  'isabel',
+  'mercedes',
+  'marisol',
+  'pilar',
+  'luz',
+  'sol',
+  'rocio',
+  'belen',
+  'ines',
+  'irene',
+  'noemi',
+  'abigail',
+  'ruth',
+  'ester',
+  'esther',
+  'edith',
+  'judith',
+  'ingrid',
+  'astrid',
+  'yulimar',
+  'yuleidy',
+  'genesis',
+  'nayeli',
+  'scarlett',
+  'karen',
+  'sharon',
+  'jennifer',
+  'stephanie',
+  'nicole',
+  'michelle',
+  'chloe',
+  'zoe',
+  'liss',
+  'marife',
+  'maite',
+]);
+
+export function inferVoiceGenderFromName(name?: string): VoiceGender {
+  const first = (name || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[\s._-]+/)[0];
+  if (!first) return 'male';
+  if (FEMALE_SPECIAL_NAMES.has(first)) return 'female';
+  if (MALE_EXCEPTIONS_ENDING_IN_A.has(first)) return 'male';
+  if (first.endsWith('a') && first.length >= 3) return 'female';
+  return 'male';
+}
+
+export function getUserVoicePreference(): UserVoicePreference {
+  try {
+    const val = localStorage.getItem(VOICE_PREF_KEY);
+    if (val === 'male' || val === 'female' || val === 'auto') return val;
+  } catch {
+    // Ignore storage issues
+  }
+  return 'auto';
+}
+
+export function setUserVoicePreference(pref: UserVoicePreference) {
+  try {
+    localStorage.setItem(VOICE_PREF_KEY, pref);
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export function resolveLocalUserVoiceGender(name?: string): VoiceGender {
+  const pref = getUserVoicePreference();
+  if (pref === 'male' || pref === 'female') return pref;
+  return inferVoiceGenderFromName(name);
+}
+
+const ES_LANG_PRIORITY = ['es-ve', 'es-419', 'es-co', 'es-mx', 'es-us', 'es-ar', 'es-cl', 'es-pe', 'es-es', 'es'];
+
+function scoreSpanishVoice(v: SpeechSynthesisVoice): number {
+  const lang = v.lang.toLowerCase();
+  const idx = ES_LANG_PRIORITY.findIndex((prefix) => lang === prefix || lang.startsWith(`${prefix}-`));
+  const langScore = idx === -1 ? (lang.startsWith('es') ? 20 : 99) : idx;
+  const localBonus = v.localService ? 0 : 0.2;
+  return langScore + localBonus;
+}
+
+function classifyVoiceGender(v: SpeechSynthesisVoice): VoiceGender | 'unknown' {
+  const name = v.name.toLowerCase();
+  const uri = (v.voiceURI || '').toLowerCase();
+  const combined = `${name} ${uri}`;
+
+  // Check female markers first because "female" contains "male"
+  if (
+    /\b(female|woman|mujer|femenin|chica|girl)\b/.test(combined) ||
+    /(sabina|helena|laura|monica|mónica|paulina|dalia|paloma|lucia|lucía|sofia|sofía|carmen|angelica|angélica|francisca|esperanza|elena|camila|marisol|valentina|ximena|renata|constanza|consuelo|isabela|salome|salomé|catalina|valeria|mariana|jimena|es-es-x-eea|es-es-x-eec|es-es-x-ana|es-us-x-sfb|es-us-x-sfe-female)/.test(
+      combined
+    )
+  ) {
+    return 'female';
+  }
+
+  if (
+    /\b(male|man|hombre|masculin|chico|boy)\b/.test(combined) ||
+    /(jorge|pablo|raul|raúl|juan|diego|carlos|alvaro|álvaro|enrique|mateo|andres|andrés|rodrigo|tomas|tomás|alonso|sebastian|sebastián|gerardo|emilio|luciano|miguel|antonio|gabriel|es-es-x-eed|es-es-x-eef|es-us-x-sfd|es-us-x-sfe)/.test(
+      combined
+    )
+  ) {
+    return 'male';
+  }
+
+  // Chrome & Android default Google español voices without explicit gender suffix are female
+  if (combined.includes('google español') || combined.includes('google spanish')) {
+    return 'female';
+  }
+
+  return 'unknown';
+}
+
+function deterministicJitter(seed?: string): number {
+  if (!seed) return 0;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return ((Math.abs(hash) % 7) - 3) * 0.012; // -0.036 .. +0.036
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+  private voicesListenerBound = false;
   public muted = false;
+
+  private ensureVoicesLoaded(): SpeechSynthesisVoice[] {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+    if (!this.voicesListenerBound) {
+      this.voicesListenerBound = true;
+      try {
+        window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+          this.cachedVoices = window.speechSynthesis.getVoices();
+        });
+      } catch {
+        // Older WebViews may not support addEventListener on speechSynthesis
+      }
+    }
+    const live = window.speechSynthesis.getVoices();
+    if (live.length > 0) {
+      this.cachedVoices = live;
+    }
+    return this.cachedVoices;
+  }
+
+  private pickVoiceAndPitch(
+    gender: VoiceGender,
+    speakerId?: string
+  ): { voice: SpeechSynthesisVoice | null; pitch: number; rate: number } {
+    const voices = this.ensureVoicesLoaded();
+    const esVoices = voices
+      .filter((v) => v.lang.toLowerCase().startsWith('es'))
+      .sort((a, b) => scoreSpanishVoice(a) - scoreSpanishVoice(b));
+
+    const jitter = deterministicJitter(speakerId);
+
+    if (esVoices.length === 0) {
+      return {
+        voice: null,
+        pitch: gender === 'male' ? 0.78 + jitter : 1.15 + jitter,
+        rate: gender === 'male' ? 1.03 : 1.06,
+      };
+    }
+
+    const matching = esVoices.filter((v) => classifyVoiceGender(v) === gender);
+    if (matching.length > 0) {
+      return {
+        voice: matching[0],
+        pitch: (gender === 'male' ? 0.95 : 1.05) + jitter,
+        rate: gender === 'male' ? 1.03 : 1.06,
+      };
+    }
+
+    // Device only exposes 1 Spanish voice (or non-matching gender): shape pitch clearly so gender is distinct
+    const fallback = esVoices[0];
+    const fallbackGender = classifyVoiceGender(fallback);
+    if (gender === 'male') {
+      const pitch = fallbackGender === 'female' ? 0.72 + jitter : 0.84 + jitter;
+      return { voice: fallback, pitch, rate: 1.02 };
+    }
+    const pitch = fallbackGender === 'male' ? 1.24 + jitter : 1.16 + jitter;
+    return { voice: fallback, pitch, rate: 1.07 };
+  }
 
   private getCtx(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -26,7 +236,7 @@ class SoundEngine {
     }
     if ('speechSynthesis' in window) {
       try {
-        window.speechSynthesis.getVoices();
+        this.ensureVoicesLoaded();
         if (window.speechSynthesis.paused) {
           window.speechSynthesis.resume();
         }
@@ -109,14 +319,15 @@ class SoundEngine {
   }
 
   /**
-   * Synthesizes spoken voice for ALL Truco cantos and responses (Truco, Envido, Flor, Quiero, No quiero, etc.)
-   * Silenced completely whenever the game is muted.
+   * Synthesizes spoken voice for ALL Truco cantos and responses (Truco, Envido, Envido X, Flor, Quiero, No quiero, etc.)
+   * Picks male/female Spanish TTS voice (with pitch shaping fallback) matching the speaker's gender.
    */
-  public speakCanto(rawPhrase: string) {
+  public speakCanto(rawPhrase: string, options?: { gender?: VoiceGender; speakerId?: string }) {
     if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       let phrase = rawPhrase
         .replace(/[¡!¿?()]/g, ' ')
+        .replace(/\bcomp\./gi, 'compañero')
         .replace(/\s+/g, ' ')
         .trim();
 
@@ -133,22 +344,16 @@ class SoundEngine {
         window.speechSynthesis.cancel();
       }
 
-      const utterance = new SpeechSynthesisUtterance(phrase);
-      utterance.lang = 'es-VE';
-      utterance.rate = 1.06;
-      utterance.pitch = 1.0;
-      utterance.volume = 1.0;
+      const gender = options?.gender ?? 'male';
+      const { voice, pitch, rate } = this.pickVoiceAndPitch(gender, options?.speakerId);
 
-      const voices = window.speechSynthesis.getVoices();
-      if (voices.length > 0) {
-        const esVoice =
-          voices.find((v) => v.lang === 'es-VE') ||
-          voices.find((v) => v.lang.startsWith('es-419')) ||
-          voices.find((v) => v.lang.startsWith('es-')) ||
-          voices.find((v) => v.lang === 'es');
-        if (esVoice) {
-          utterance.voice = esVoice;
-        }
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      utterance.lang = voice?.lang || 'es-VE';
+      utterance.rate = rate;
+      utterance.pitch = Math.max(0.55, Math.min(1.65, pitch));
+      utterance.volume = 1.0;
+      if (voice) {
+        utterance.voice = voice;
       }
 
       window.speechSynthesis.speak(utterance);

@@ -1,6 +1,7 @@
 export interface BotPersonality {
   id: string;
   name: string;
+  gender: 'male' | 'female';
   archetype: string;
   tagline: string;
   trucoBluffRate: number;   // 0..1 frequency of bluffing Truco/Retruco with weak cards
@@ -16,6 +17,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_catire',
     name: 'El Catire',
+    gender: 'male',
     archetype: 'Mentirosa Fría',
     tagline: 'Sonríe tranquilo mientras canta Truco sin nada.',
     trucoBluffRate: 0.36,
@@ -29,6 +31,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'dona_carmen',
     name: 'Doña Carmen',
+    gender: 'female',
     archetype: 'Maestra del Cebo',
     tagline: 'Esconde el Perico hasta que el rival cae en la trampa.',
     trucoBluffRate: 0.16,
@@ -42,6 +45,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_margariteno',
     name: 'El Margariteño',
+    gender: 'male',
     archetype: 'Guerrero del Resto',
     tagline: 'Presiona fuerte en Envido y no tiembla en La Falta.',
     trucoBluffRate: 0.40,
@@ -55,6 +59,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'chamo_vidal',
     name: 'Chamo Vidal',
+    gender: 'male',
     archetype: 'Equilibrado Astuto',
     tagline: 'Buen socio en 2v2: lee señas y alterna engaños.',
     trucoBluffRate: 0.22,
@@ -68,6 +73,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'la_gocha',
     name: 'La Gocha',
+    gender: 'female',
     archetype: 'Francotiradora',
     tagline: 'Habla poco y solo sube cuando tiene el juego amarrado.',
     trucoBluffRate: 0.12,
@@ -81,6 +87,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_llanero',
     name: 'El Llanero',
+    gender: 'male',
     archetype: 'Cazador de Flores',
     tagline: 'Especialista en salir A Ley y pescar envites largos.',
     trucoBluffRate: 0.28,
@@ -94,6 +101,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'maracucho_pro',
     name: 'Maracucho Pro',
+    gender: 'male',
     archetype: 'Engañador de Envites',
     tagline: 'Te envida con 21 puntos y te hace correr la mano.',
     trucoBluffRate: 0.26,
@@ -107,6 +115,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'tio_simon',
     name: 'Tío Simón',
+    gender: 'male',
     archetype: 'Vieja Escuela',
     tagline: 'Cuenta cada carta caída y caza faroles con paciencia.',
     trucoBluffRate: 0.14,
@@ -120,6 +129,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'la_catira',
     name: 'La Catira',
+    gender: 'female',
     archetype: 'Reina del Retruco',
     tagline: 'Responde Retruco al instante para doblar la mesa.',
     trucoBluffRate: 0.42,
@@ -133,6 +143,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_turpial',
     name: 'El Turpial',
+    gender: 'male',
     archetype: 'Lector de Pinta',
     tagline: 'Calcula qué trumps siguen vivos antes de cantar.',
     trucoBluffRate: 0.20,
@@ -146,6 +157,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'dona_alba',
     name: 'Doña Alba',
+    gender: 'female',
     archetype: 'Sombra Silenciosa',
     tagline: 'Dice que no tiene nada y aparece con Perica en 2.ª.',
     trucoBluffRate: 0.18,
@@ -159,6 +171,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_carupanero',
     name: 'El Carupanero',
+    gender: 'male',
     archetype: 'Jugador de Falta',
     tagline: 'Juega al límite en Las Buenas con nervios de acero.',
     trucoBluffRate: 0.34,
@@ -172,6 +185,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'negro_primero',
     name: 'Negro Primero',
+    gender: 'male',
     archetype: 'Sin Miedo al Vale 9',
     tagline: 'Ataca de frente desde primera baza sin retroceder.',
     trucoBluffRate: 0.38,
@@ -185,6 +199,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'la_sifrina',
     name: 'La Sifrina',
+    gender: 'female',
     archetype: 'Póquer de Cartas',
     tagline: 'Disfraza sus consultas públicas para confundir rivales.',
     trucoBluffRate: 0.32,
@@ -198,6 +213,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_guaro',
     name: 'El Guaro',
+    gender: 'male',
     archetype: 'Calculador Preciso',
     tagline: 'Cuida sus cartas altas y evita regalar puntos de más.',
     trucoBluffRate: 0.15,
@@ -211,6 +227,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'zuliano_fijo',
     name: 'Zuliano Fijo',
+    gender: 'male',
     archetype: 'Rey del Envido',
     tagline: 'Domina el cierre de primera baza con envites duros.',
     trucoBluffRate: 0.24,
@@ -224,6 +241,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'la_orientala',
     name: 'La Orientala',
+    gender: 'female',
     archetype: 'Táctica de Primera',
     tagline: 'Lee la carta volteada del rival y castiga al instante.',
     trucoBluffRate: 0.25,
@@ -237,6 +255,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'el_tuyero',
     name: 'El Tuyero',
+    gender: 'male',
     archetype: 'Farolero Nato',
     tagline: 'Maestro del engaño puro cuando la mesa luce tímida.',
     trucoBluffRate: 0.44,
@@ -250,6 +269,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'pana_cheo',
     name: 'Pana Cheo',
+    gender: 'male',
     archetype: 'Socio Leal',
     tagline: 'Compañero confiable que responde claro y te respalda.',
     trucoBluffRate: 0.19,
@@ -263,6 +283,7 @@ export const BOT_PERSONALITIES: BotPersonality[] = [
   {
     id: 'reina_oro',
     name: 'Reina del Oro',
+    gender: 'female',
     archetype: 'Matadora de Vira',
     tagline: 'Letal con Perico o Perica y fría ante la presión.',
     trucoBluffRate: 0.30,

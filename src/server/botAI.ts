@@ -180,9 +180,9 @@ export function updateProfileFromHand(
 export type BotDecision =
   | { type: 'answer_query'; answer: JuegoQueryAnswer | EnvidoQueryAnswer }
   | { type: 'ask_query'; queryType: QueryType }
-  | { type: 'sing_flor_entrada' }
+  | { type: 'sing_flor_entrada'; envidoAmount?: number; isFalta?: boolean }
   | { type: 'sing_flor_ley' }
-  | { type: 'hide_flor_ley' }
+  | { type: 'hide_flor_ley'; envidoAmount?: number; isFalta?: boolean }
   | { type: 'accept_flor' }
   | { type: 'decline_flor' }
   | { type: 'raise_flor'; level: 2 | 3 }
@@ -293,13 +293,6 @@ export function decideBotAction(
       ? state.activeQuery
       : null;
 
-  const oppPublicQuery =
-    state.activeQuery &&
-    state.seats[state.activeQuery.fromSeat]?.team !== botTeam &&
-    state.activeQuery.answerText
-      ? state.activeQuery
-      : null;
-
   // 1. Answer pending query directed at this bot (publicly on table)
   if (
     state.activeQuery &&
@@ -399,8 +392,15 @@ export function decideBotAction(
 
   // 3. Pending Envido response (responder to the right consults partner in 2v2!)
   if (state.pendingEnvido && state.pendingEnvido.awaitingTeam === botTeam) {
+    const isPie = botSeat === state.dealerSeat;
     if (bot.hasFlor && bot.florState === 'available' && bot.playedCards.length === 0) {
-      if (totalSeats === 4 && partner && !partner.folded && Math.random() < persona.leyTendency * 0.7) {
+      if (
+        !isPie &&
+        totalSeats === 4 &&
+        partner &&
+        !partner.folded &&
+        Math.random() < persona.leyTendency * 0.7
+      ) {
         return { type: 'defer_envido_to_partner' };
       }
       return { type: 'sing_flor_entrada' };
@@ -713,17 +713,49 @@ export function decideBotAction(
     return { type: 'sing_flor_ley' };
   }
 
-  // Decide on Flor in Baza 1 (Entrada vs Salir a Ley)
+  const isPie = botSeat === state.dealerSeat;
+  const oppDeclaredALey = state.seats.some(
+    (s) => s.team !== botTeam && !s.folded && s.declaredALey
+  );
+  const florAlreadySung =
+    state.florResolved ||
+    Boolean(state.pendingFlor) ||
+    Boolean(state.acceptedFlor) ||
+    state.seats.some((s) => s.florState === 'sung_entrada' || s.florState === 'sung_ley');
+
+  // Decide on Flor in Baza 1 (El Pie NEVER goes A Ley; must sing Flor!)
   if (state.bazaIndex === 0 && bot.playedCards.length === 0 && bot.florState === 'available') {
+    if (isPie) {
+      if ((oppDeclaredALey && bot.florPoints >= 28) || (bot.florPoints >= 32 && Math.random() < 0.55)) {
+        return { type: 'sing_flor_entrada', envidoAmount: bot.florPoints >= 34 ? 4 : 2 };
+      }
+      return { type: 'sing_flor_entrada' };
+    }
+    if (oppDeclaredALey) {
+      const roll = Math.random();
+      if (bot.florPoints >= 30 && roll < 0.4) {
+        return { type: 'sing_flor_entrada', envidoAmount: bot.florPoints >= 34 ? 3 : 2 };
+      }
+      if (roll < 0.65) {
+        return bot.florPoints >= 29
+          ? { type: 'hide_flor_ley', envidoAmount: 2 }
+          : { type: 'hide_flor_ley' };
+      }
+      return { type: 'sing_flor_entrada' };
+    }
     const leyProb = totalSeats === 4 ? persona.leyTendency : persona.leyTendency * 0.6;
     if (Math.random() < leyProb) {
       return { type: 'hide_flor_ley' };
     }
+    if (bot.florPoints >= 33 && Math.random() < 0.35) {
+      return { type: 'sing_flor_entrada', envidoAmount: 2 };
+    }
     return { type: 'sing_flor_entrada' };
   }
 
-  // Personality fakeout: declare A Ley without Flor to freeze rival Envido when bot holds weak Envido
+  // Personality fakeout: declare A Ley without Flor to freeze rival Envido (El Pie NEVER goes A Ley)
   if (
+    !isPie &&
     state.bazaIndex === 0 &&
     bot.playedCards.length === 0 &&
     !bot.hasFlor &&
@@ -755,6 +787,7 @@ export function decideBotAction(
   ) {
     const botStrength = evaluateTrucoStrength(bot.hand, state.vira);
     if (
+      !florAlreadySung &&
       !state.envidoResolved &&
       canInitiateEnvidoByOrder &&
       (bot.envidoPoints >= 24 || Math.random() < persona.envidoBluffRate * 0.65)
@@ -766,8 +799,9 @@ export function decideBotAction(
     }
   }
 
-  // Call Envido in Baza 1 (only last-acting partner in 2v2; real strength OR slow-play bait OR personality bluff)
+  // Call Envido in Baza 1 (only if no Flor was sung; real strength OR slow-play bait OR personality bluff)
   if (
+    !florAlreadySung &&
     !state.envidoResolved &&
     !state.pendingEnvido &&
     state.bazaIndex === 0 &&
@@ -835,19 +869,6 @@ export function decideBotAction(
         strength += partner && !partner.isBot && partnerProfile.bluff_rate >= 0.45 ? 4 : -2;
       } else if (teamQuery.answerText === 'No vayas') {
         strength -= 18;
-      }
-    }
-    if (oppPublicQuery?.type === 'juego' && oppPublicQuery.answerText) {
-      if (
-        oppPublicQuery.answerText === 'No tengo nada' ||
-        oppPublicQuery.answerText === 'Tengo poco'
-      ) {
-        strength += 9;
-      } else if (
-        oppPublicQuery.answerText === '¡Vente / Voy!' ||
-        oppPublicQuery.answerText === 'Tengo juego / Vente'
-      ) {
-        strength -= 7;
       }
     }
 

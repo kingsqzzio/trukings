@@ -62,6 +62,8 @@ export interface SpeechBubble {
   text: string;
   kind: 'canto' | 'query' | 'reply' | 'system';
   timestamp: number;
+  privateForTeam?: TeamId;
+  publicText?: string;
 }
 
 export interface PendingEnvido {
@@ -126,6 +128,8 @@ export interface PlayerSeat {
   hasFlor: boolean;
   florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley';
   declaredALey?: boolean;
+  leyEnvidoAmount?: number;
+  leyEnvidoIsFalta?: boolean;
   envidoPoints: number;
   florPoints: number;
   folded: boolean;
@@ -160,6 +164,8 @@ export interface HandEventLog {
   text: string;
   team?: TeamId;
   timestamp: number;
+  privateForTeam?: TeamId;
+  publicText?: string;
 }
 
 export interface RevealedEnviteEntry {
@@ -274,9 +280,9 @@ export type PlayerAction =
   | { type: 'decline_envido' }
   | { type: 'defer_envido_to_partner' }
   | { type: 'raise_envido'; addAmount: number; isFalta?: boolean }
-  | { type: 'sing_flor_entrada' }
+  | { type: 'sing_flor_entrada'; envidoAmount?: number; isFalta?: boolean }
   | { type: 'sing_flor_ley' }
-  | { type: 'hide_flor_ley' }
+  | { type: 'hide_flor_ley'; envidoAmount?: number; isFalta?: boolean }
   | { type: 'accept_flor' }
   | { type: 'decline_flor' }
   | { type: 'raise_flor'; level: 2 | 3 }

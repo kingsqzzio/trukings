@@ -106,6 +106,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [feltFailed, setFeltFailed] = useState(false);
   const [envidoModalOpen, setEnvidoModalOpen] = useState(false);
   const [envidoSelectedAmt, setEnvidoSelectedAmt] = useState<number | null>(null);
+  const [florModalOpen, setFlorModalOpen] = useState(false);
+  const [florEnvidoAmt, setFlorEnvidoAmt] = useState(2);
   const [raiseCustomEnvidoOpen, setRaiseCustomEnvidoOpen] = useState(false);
   const [raiseCustomEnvidoAmt, setRaiseCustomEnvidoAmt] = useState(3);
   const [raiseCustomFlorOpen, setRaiseCustomFlorOpen] = useState(false);
@@ -198,6 +200,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   useEffect(() => {
     setEnvidoModalOpen(false);
     setEnvidoSelectedAmt(null);
+    setFlorModalOpen(false);
     setRaiseCustomEnvidoOpen(false);
     setRaiseCustomFlorOpen(false);
     setSelectedCardId(null);
@@ -277,6 +280,23 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const isMyTurn = state.phase === 'PLAYING' && state.turnSeat === mySeatIdx && !mySeat?.folded;
+  const isPie = mySeatIdx === state.dealerSeat;
+  const oppDeclaredALey = state.seats.some(
+    (s) => s.team !== myTeam && !s.folded && s.declaredALey
+  );
+  const florAlreadySung =
+    state.florResolved ||
+    Boolean(state.pendingFlor) ||
+    Boolean(state.acceptedFlor) ||
+    state.seats.some((s) => s.florState === 'sung_entrada' || s.florState === 'sung_ley');
+
+  const mustSingFlorPie =
+    isMyTurn &&
+    state.bazaIndex === 0 &&
+    isPie &&
+    Boolean(mySeat?.hasFlor) &&
+    mySeat?.florState === 'available';
+
   const mustSingFlorLey =
     isMyTurn && state.bazaIndex === 1 && mySeat?.florState === 'hidden_for_ley';
 
@@ -285,6 +305,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     !state.envidoResolved &&
     !state.pendingEnvido &&
     !state.pendingFlor &&
+    !florAlreadySung &&
     state.bazaIndex === 0 &&
     mySeat?.playedCards.length === 0 &&
     (isMyTurn || (state.pendingTruco !== null && state.pendingTruco.awaitingTeam === myTeam));
@@ -661,6 +682,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const myPlayedCardBlocked =
     !isMyTurn ||
     Boolean(state.pendingEnvido || state.pendingFlor || state.pendingTruco) ||
+    mustSingFlorPie ||
     mustSingFlorLey;
 
   const partnerAnswerStandalone =
@@ -677,6 +699,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       pendingFlorForMe ||
       pendingEnvidoForMe ||
       pendingTrucoForMe ||
+      mustSingFlorPie ||
       mustSingFlorLey ||
       (selectedCardId && !myPlayedCardBlocked)
   );
@@ -773,6 +796,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         <button
           type="button"
           disabled={
+            isPie ||
             state.phase !== 'PLAYING' ||
             state.bazaIndex !== 0 ||
             mySeat?.playedCards.length !== 0 ||
@@ -780,15 +804,34 @@ export const GameTable: React.FC<GameTableProps> = ({
             mySeat?.florState === 'sung_entrada' ||
             Boolean(mySeat?.folded)
           }
-          onClick={() => onSendAction({ type: 'hide_flor_ley' })}
-          title="Salir A Ley (no requiere tener Flor; puedes jugar Truco y Envido igual)"
+          onClick={() => {
+            if (oppDeclaredALey && mySeat?.hasFlor && mySeat?.florState === 'available') {
+              setFlorEnvidoAmt(2);
+              setFlorModalOpen(true);
+            } else {
+              onSendAction({ type: 'hide_flor_ley' });
+            }
+          }}
+          title={
+            isPie
+              ? 'El Pie nunca puede salir A Ley; si tienes Flor debes cantarla'
+              : oppDeclaredALey
+                ? 'Responder Más a Ley (con o sin Flor)'
+                : 'Salir A Ley (no requiere tener Flor; puedes jugar Truco y Envido igual)'
+          }
           className={`rounded-lg border px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold whitespace-nowrap transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
             mySeat?.declaredALey || mySeat?.florState === 'hidden_for_ley'
               ? 'border-[#F59E0B] bg-[#3B2A0C] text-[#FDE68A]'
               : 'border-[#F59E0B]/45 bg-[#1D2412] text-[#FDE68A] hover:bg-[#2A341A]'
           }`}
         >
-          {mySeat?.declaredALey || mySeat?.florState === 'hidden_for_ley' ? 'A Ley ✓' : 'A Ley'}
+          {mySeat?.declaredALey || mySeat?.florState === 'hidden_for_ley'
+            ? oppDeclaredALey
+              ? 'Más a Ley ✓'
+              : 'A Ley ✓'
+            : oppDeclaredALey
+              ? 'Más a Ley'
+              : 'A Ley'}
         </button>
 
         <button
@@ -803,8 +846,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         <button
           type="button"
           disabled={!canSingFlorEntrada || Boolean(pendingEnvidoForMe)}
-          onClick={() => onSendAction({ type: 'sing_flor_entrada' })}
-          title={mySeat?.hasFlor ? 'Cantar Flor de Entrada' : 'Requiere tener Flor'}
+          onClick={() => {
+            setFlorEnvidoAmt(2);
+            setFlorModalOpen(true);
+          }}
+          title={mySeat?.hasFlor ? 'Cantar Flor o envidar tu Flor' : 'Requiere tener Flor'}
           className="rounded-lg bg-[#F59E0B] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1204] hover:bg-[#FBBF24] disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
         >
           Flor
@@ -963,7 +1009,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 onClick={() => onSendAction({ type: 'decline_flor' })}
                 className="rounded-lg border border-white/20 bg-[#1B2B23] px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap"
               >
-                No quiero
+                No quiero (la mía es chica)
               </button>
             )}
             {mySeat?.hasFlor && !pendingFlorForMe.isFalta && pendingFlorForMe.level < 3 && (
@@ -1082,10 +1128,20 @@ export const GameTable: React.FC<GameTableProps> = ({
             </button>
             <button
               type="button"
+              disabled={Boolean(isPie && mySeat?.hasFlor && mySeat.florState === 'available')}
+              title={
+                isPie && mySeat?.hasFlor && mySeat.florState === 'available'
+                  ? 'El Pie nunca puede salir A Ley; debes cantar ¡Flor!'
+                  : undefined
+              }
               onClick={() => onSendAction({ type: 'decline_envido' })}
-              className="rounded-lg border border-white/20 bg-[#1B2B23] px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap"
+              className="rounded-lg border border-white/20 bg-[#1B2B23] px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#E3ECE7] hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
             >
-              {mySeat?.hasFlor ? 'No quiero (A Ley)' : 'No quiero'}
+              {mySeat?.hasFlor
+                ? isPie
+                  ? 'Pie no va A Ley'
+                  : 'No quiero (A Ley)'
+                : 'No quiero'}
             </button>
             {canConsultPartnerEnvite && (
               <button
@@ -1098,6 +1154,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             )}
             {is2v2 &&
               mySeat?.hasFlor &&
+              !isPie &&
               pendingEnvidoForMe.deferredToPartnerBySeat !== mySeatIdx && (
                 <button
                   type="button"
@@ -1274,6 +1331,24 @@ export const GameTable: React.FC<GameTableProps> = ({
               {partnerSeatObj?.name}: "{partnerAnswerForMe.answerText}"
             </div>
           )}
+        </div>
+      )}
+
+      {mustSingFlorPie && (
+        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#F5C542] bg-[#2D2009]/96 px-3 py-2 shadow-2xl">
+          <span className="text-[11px] sm:text-xs font-semibold text-[#FDE68A]">
+            Eres El Pie y tienes Flor: no puedes salir A Ley, debes cantar ¡Flor!.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setFlorEnvidoAmt(2);
+              setFlorModalOpen(true);
+            }}
+            className="rounded-lg bg-[#F5C542] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#0B2419] hover:bg-[#FDE047] whitespace-nowrap"
+          >
+            Cantar ¡Flor!
+          </button>
         </div>
       )}
 
@@ -2168,6 +2243,126 @@ export const GameTable: React.FC<GameTableProps> = ({
           </div>
         </div>
       )}
+      {/* FLOR / MÁS A LEY OPTIONS MODAL */}
+      {florModalOpen && canSingFlorEntrada && (
+        <div
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-h-[92%] w-full max-w-md overflow-y-auto rounded-2xl border border-[#F59E0B]/55 bg-[#102E20] p-4 sm:p-5 text-[#F7F4EC] shadow-2xl space-y-3.5">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+              <div>
+                <h3 className="font-display text-base sm:text-lg font-bold text-[#F5C542]">
+                  {oppDeclaredALey && !isPie ? 'Cantar ¡Flor! o Responder a Ley' : 'Cantar ¡Flor!'}
+                </h3>
+                <p className="text-[11px] sm:text-xs text-[#CBD8D1]">
+                  {isPie
+                    ? 'Como Pie, debes cantar tu Flor de entrada (puedes envidarla si el rival también tiene Flor).'
+                    : 'Canta tu Flor, envida tu Flor o responde Más a Ley al rival.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlorModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-xs text-[#CBD8D1] hover:bg-white/10"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onSendAction({ type: 'sing_flor_entrada' });
+                  setFlorModalOpen(false);
+                }}
+                className="w-full rounded-xl bg-[#F59E0B] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#1F1204] hover:bg-[#FBBF24]"
+              >
+                Cantar ¡Flor! (3 pts)
+              </button>
+
+              <div className="rounded-xl border border-[#D4A843]/35 bg-[#0B2217] p-3 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#FDE68A]">
+                    Tengo Flor y la mía envidada (+{florEnvidoAmt} pts)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[2, 3, 4, 5, 6].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setFlorEnvidoAmt(amt)}
+                      className={`rounded-lg px-2.5 py-1 font-mono-tabular text-xs font-bold transition-colors ${
+                        florEnvidoAmt === amt
+                          ? 'bg-[#D4A843] text-[#0B2419]'
+                          : 'bg-[#1A4732] text-[#F7F4EC] hover:bg-[#225B40]'
+                      }`}
+                    >
+                      +{amt}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSendAction({ type: 'sing_flor_entrada', envidoAmount: 0, isFalta: true });
+                      setFlorModalOpen(false);
+                    }}
+                    className="rounded-lg bg-[#EF4444] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#F87171]"
+                  >
+                    Al Resto ({faltaPts})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSendAction({ type: 'sing_flor_entrada', envidoAmount: florEnvidoAmt });
+                    setFlorModalOpen(false);
+                  }}
+                  className="w-full rounded-lg bg-[#D4A843] px-3.5 py-2 text-xs font-bold text-[#0B2419] hover:bg-[#E4B956]"
+                >
+                  {florEnvidoAmt === 2
+                    ? '¡Tengo Flor y la mía envidada! (3 + 2)'
+                    : `¡Tengo Flor y ${florEnvidoAmt} más!`}
+                </button>
+              </div>
+
+              {oppDeclaredALey && !isPie && !pendingTrucoForMe && !pendingEnvidoForMe && (
+                <div className="rounded-xl border border-[#F59E0B]/40 bg-[#1B1D0F] p-3 space-y-2">
+                  <div className="text-xs font-semibold text-[#FDE68A]">
+                    Responder al rival que salió A Ley
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSendAction({ type: 'hide_flor_ley' });
+                        setFlorModalOpen(false);
+                      }}
+                      className="rounded-lg border border-[#F59E0B]/60 bg-[#2D250D] px-3 py-2 text-xs font-bold text-[#FDE68A] hover:bg-[#3E3211]"
+                    >
+                      Más a Ley juego
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSendAction({ type: 'hide_flor_ley', envidoAmount: florEnvidoAmt });
+                        setFlorModalOpen(false);
+                      }}
+                      className="rounded-lg bg-[#10B981] px-3 py-2 text-xs font-bold text-[#052318] hover:bg-[#34D399]"
+                    >
+                      Más a Ley juego y Envido (+{florEnvidoAmt})
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ACTIVE MATCH TEAM PICKER MODAL WHEN ENTERING DIRECTLY BY INVITE LINK */}
       {state.phase !== 'LOBBY' && !isSeated && (
         <div
