@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, Bot, Check, Cloud, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Bot, Check, Cloud, Download, LogOut, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
 import type { GameMode, KingsUser, PartnerProfile, RoomSummary } from '../shared/trucoTypes';
 import { type ActiveRoomInfo, isLocalApkEnvironment, setLocalPlayerName } from '../utils/apiClient';
 import { SpanishCard } from './SpanishCard';
@@ -15,6 +15,7 @@ interface LobbyViewProps {
   onJoinRoom: (roomIdOrCode: string) => void;
   onOpenRules: () => void;
   onOpenProfile: () => void;
+  onRequestLinkAccount?: () => void;
   onSaveDisplayName: (name: string) => Promise<boolean>;
   onLogout?: () => void;
   linkedEmail?: string | null;
@@ -32,6 +33,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onJoinRoom,
   onOpenRules,
   onOpenProfile,
+  onRequestLinkAccount,
   onSaveDisplayName,
   onLogout,
   linkedEmail,
@@ -47,6 +49,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   }, [user.name]);
 
   const isLocalApk = isLocalApkEnvironment();
+  const nativeBridge = typeof window !== 'undefined' ? window.TruKingsNative : undefined;
 
   const persistName = async (candidate: string) => {
     const clean = candidate.trim().slice(0, 22);
@@ -144,8 +147,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={onOpenProfile}
-            title={linkedEmail ? `Sincronizado con ${linkedEmail}` : 'Vincular correo de Kings Hub'}
+            onClick={() => {
+              if (!linkedEmail && isLocalApk && onRequestLinkAccount) {
+                onRequestLinkAccount();
+              } else {
+                onOpenProfile();
+              }
+            }}
+            title={linkedEmail ? `Sincronizado con ${linkedEmail}` : 'Elegir cuenta de Google para vincular'}
             className={`md:hidden inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors ${
               linkedEmail
                 ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
@@ -205,7 +214,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           </div>
         )}
 
-        {/* APK Cloud Sync Prompt (ChronoTask style: local-first + optional email link) */}
+        {/* APK Cloud Sync Prompt (ChronoTask style: local-first + Google Account Selector) */}
         {isLocalApk && !linkedEmail && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-[#0F2C1E] px-5 py-4 shadow-lg">
             <div className="flex items-center gap-3 min-w-0">
@@ -217,17 +226,17 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   Sincroniza tu cuenta con Kings Hub Web
                 </div>
                 <p className="text-xs text-[#BAC8C0]">
-                  Toca aquí para ingresar tu correo (ej. lissandro545@gmail.com) y recuperar tu historial y compañero bot desde Firestore.
+                  Elige tu cuenta de Google para recuperar tu perfil, estadísticas y compañero bot desde Firebase.
                 </p>
               </div>
             </div>
             <button
               type="button"
-              onClick={onOpenProfile}
+              onClick={() => (onRequestLinkAccount ? onRequestLinkAccount() : onOpenProfile())}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-[#082015] hover:bg-emerald-400 whitespace-nowrap shrink-0"
             >
               <Cloud className="h-3.5 w-3.5" />
-              <span>Vincular correo</span>
+              <span>Vincular con Google</span>
             </button>
           </div>
         )}
@@ -337,8 +346,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   )}
                 </div>
 
-                {/* Mobile quick actions so Reglamento & Estadísticas/IA are directly accessible on phones */}
-                <div className="flex md:hidden items-center gap-2">
+                {/* Mobile quick actions so Reglamento, Perfil IA y Actualizaciones APK are directly accessible on phones */}
+                <div className="flex md:hidden flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={onOpenRules}
@@ -355,6 +364,16 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     <Trophy className="h-3.5 w-3.5 text-[#F5C542]" />
                     <span>Perfil IA</span>
                   </button>
+                  {nativeBridge?.checkForUpdates && (
+                    <button
+                      type="button"
+                      onClick={() => nativeBridge.checkForUpdates?.()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4A843]/40 bg-[#D4A843]/15 px-3 py-1.5 text-xs font-semibold text-[#F5C542] hover:bg-[#D4A843]/25"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Actualizar</span>
+                    </button>
+                  )}
                 </div>
               </form>
 

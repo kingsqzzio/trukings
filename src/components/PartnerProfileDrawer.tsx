@@ -20,6 +20,7 @@ interface PartnerProfileDrawerProps {
   onReset: () => void;
   onLogout?: () => void;
   onLinkEmail?: (email: string) => Promise<void>;
+  onRequestLinkAccount?: () => void;
   onUnlinkEmail?: () => void;
   linkedEmail?: string | null;
   rememberedEmails?: string[];
@@ -62,6 +63,7 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
   onReset,
   onLogout,
   onLinkEmail,
+  onRequestLinkAccount,
   onUnlinkEmail,
   linkedEmail,
   rememberedEmails = [],
@@ -172,20 +174,48 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
                   <span className="font-mono text-emerald-300">user_data/{activeEmail}/profile</span> y se sincronizan en vivo entre Kings Hub Web y la APK móvil.
                 </p>
                 {!showEmailInput && (
-                  <button
-                    type="button"
-                    onClick={() => setShowEmailInput(true)}
-                    className="text-xs font-semibold text-[#F5C542] hover:underline"
-                  >
-                    Cambiar correo vinculado…
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {(nativeBridge?.pickGoogleAccount || onRequestLinkAccount) && nativeBridge && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (nativeBridge?.pickGoogleAccount) {
+                            nativeBridge.pickGoogleAccount();
+                          } else {
+                            onRequestLinkAccount?.();
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4A843]/40 bg-[#D4A843]/15 px-3 py-1.5 text-xs font-semibold text-[#F5C542] hover:bg-[#D4A843]/25"
+                      >
+                        <LinkIcon className="h-3.5 w-3.5" />
+                        <span>Elegir otra cuenta de Google</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowEmailInput(true)}
+                      className="text-xs font-semibold text-[#F5C542] hover:underline"
+                    >
+                      Escribir correo manualmente…
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (
               <div className="mt-2.5 space-y-2.5">
                 <p className="text-xs leading-relaxed text-[#BAC8C0]">
-                  Vincula tu correo para compartir exactamente la misma información entre Kings Hub Web y la APK instalada:
+                  Vincula tu cuenta de Google para compartir exactamente el mismo perfil entre Kings Hub Web y la APK:
                 </p>
+                {nativeBridge?.pickGoogleAccount && (
+                  <button
+                    type="button"
+                    onClick={() => nativeBridge.pickGoogleAccount?.()}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#D4A843] px-4 py-2.5 text-xs font-bold text-[#0D2117] hover:bg-[#E2B957]"
+                  >
+                    <LinkIcon className="h-3.5 w-3.5" />
+                    <span>Elegir cuenta de Google</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -332,7 +362,7 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4A843]/40 bg-[#D4A843]/15 px-3 py-2 text-xs font-semibold text-[#F5C542] hover:bg-[#D4A843]/25"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Buscar actualización
+                    Buscar e instalar actualización
                   </button>
                 )}
                 {(onLogout || nativeBridge?.signOut) && (

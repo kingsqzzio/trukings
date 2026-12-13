@@ -70,6 +70,7 @@ jobs:
           ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
           ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
           TRUKINGS_WEB_URL: https://localhost/trukings/
+          TRUKINGS_GITHUB_REPO: ${{ github.repository }}
         run: gradle assembleRelease --no-daemon
 
       - name: Verify APK signing fingerprint

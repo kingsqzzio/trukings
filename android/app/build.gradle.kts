@@ -23,10 +23,15 @@ val apkUpdateUrl =
         ?: (project.findProperty("TRUKINGS_UPDATE_URL") as String?)?.takeIf { it.isNotBlank() }
         ?: "https://kings.qzz.io/api/apk/trukings/latest")
 
+val githubRepo =
+    (System.getenv("TRUKINGS_GITHUB_REPO")?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty("TRUKINGS_GITHUB_REPO") as String?)?.takeIf { it.isNotBlank() }
+        ?: "")
+
 val googleWebClientId =
     (System.getenv("GOOGLE_WEB_CLIENT_ID")?.takeIf { it.isNotBlank() }
         ?: (project.findProperty("GOOGLE_WEB_CLIENT_ID") as String?)?.takeIf { it.isNotBlank() }
-        ?: "976480043021-b16viobhjrjsvrtbno66o5c8sjdjmb69.apps.googleusercontent.com")
+        ?: "398666941265-pobjnguvd1nm7g2tpvle430oju00vghc.apps.googleusercontent.com")
 
 fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -44,6 +49,7 @@ android {
 
         buildConfigField("String", "WEB_APP_URL", "\"${escapeBuildConfig(webAppUrl)}\"")
         buildConfigField("String", "APK_UPDATE_URL", "\"${escapeBuildConfig(apkUpdateUrl)}\"")
+        buildConfigField("String", "GITHUB_REPO", "\"${escapeBuildConfig(githubRepo)}\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${escapeBuildConfig(googleWebClientId)}\"")
     }
 

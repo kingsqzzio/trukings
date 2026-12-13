@@ -10,14 +10,30 @@ import { getLinkedEmail } from './firebase';
 declare global {
   interface Window {
     TruKingsAndroidAuthToken?: string;
+    __trukingsOnGoogleAccountSelected?: (email: string) => void;
+    __trukingsOnGoogleAccountCancelled?: () => void;
     TruKingsNative?: {
       getGoogleIdToken?: () => string | null;
       isLocalApk?: () => boolean;
+      pickGoogleAccount?: () => void;
       signOut?: () => void;
       checkForUpdates?: () => void;
       getAppVersion?: () => string;
     };
   }
+}
+
+export function openNativeGoogleAccountPicker(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (typeof window.TruKingsNative?.pickGoogleAccount === 'function') {
+      window.TruKingsNative.pickGoogleAccount();
+      return true;
+    }
+  } catch {
+    // Ignore native bridge error outside Android APK
+  }
+  return false;
 }
 
 export const BASE_PATH = '/trukings';

@@ -31,7 +31,9 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
 const BASE_PATH = '/trukings';
-const DEFAULT_GOOGLE_WEB_CLIENT_ID =
+const TRUKINGS_FIREBASE_WEB_CLIENT_ID =
+  '398666941265-pobjnguvd1nm7g2tpvle430oju00vghc.apps.googleusercontent.com';
+const LEGACY_KINGSHUB_WEB_CLIENT_ID =
   '976480043021-b16viobhjrjsvrtbno66o5c8sjdjmb69.apps.googleusercontent.com';
 const SESSION_COOKIE_NAME = 'trukings_session';
 const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60; // 12 hours
@@ -197,7 +199,10 @@ async function verifyGoogleIdToken(
     const expMs = Number.isFinite(expSec) && expSec > 0 ? expSec * 1000 : 0;
 
     const configuredClientId = (process.env.GOOGLE_WEB_CLIENT_ID || '').trim();
-    const allowedAudiences = new Set<string>([DEFAULT_GOOGLE_WEB_CLIENT_ID]);
+    const allowedAudiences = new Set<string>([
+      TRUKINGS_FIREBASE_WEB_CLIENT_ID,
+      LEGACY_KINGSHUB_WEB_CLIENT_ID,
+    ]);
     if (configuredClientId) {
       allowedAudiences.add(configuredClientId);
     }
@@ -362,9 +367,69 @@ async function startServer() {
   apiRouter.get('/public-config', (_req: Request, res: Response) => {
     res.json({
       googleWebClientId: (
-        process.env.GOOGLE_WEB_CLIENT_ID || DEFAULT_GOOGLE_WEB_CLIENT_ID
+        process.env.GOOGLE_WEB_CLIENT_ID || TRUKINGS_FIREBASE_WEB_CLIENT_ID
       ).trim(),
     });
+  });
+
+  apiRouter.get('/apk/latest', async (req: Request, res: Response) => {
+    const queryRepo = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
+    const envRepo = (process.env.GITHUB_REPO || process.env.TRUKINGS_GITHUB_REPO || '').trim();
+    const candidateRepo = queryRepo || envRepo;
+    if (!candidateRepo || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(candidateRepo)) {
+      res.status(404).json({ error: 'Repositorio APK no configurado' });
+      return;
+    }
+    try {
+      const ghHeaders: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'TruKings-Server',
+      };
+      const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+      if (ghToken) {
+        ghHeaders.Authorization = `Bearer ${ghToken}`;
+      }
+      const ghResp = await fetch(
+        `https://api.github.com/repos/${candidateRepo}/releases/latest`,
+        { headers: ghHeaders }
+      );
+      if (!ghResp.ok) {
+        res.status(ghResp.status).json({ error: 'No se pudo consultar la release de GitHub' });
+        return;
+      }
+      const release = (await ghResp.json()) as {
+        tag_name?: string;
+        body?: string;
+        assets?: { name?: string; browser_download_url?: string }[];
+      };
+      const tag = String(release.tag_name || '').trim();
+      const body = String(release.body || '');
+      const codeFromBody = Number(body.match(/versionCode:\s*(\d+)/)?.[1] || 0);
+      const codeFromTag = Number(tag.match(/(\d+)$/)?.[1] || 0);
+      const versionCode = codeFromBody || codeFromTag;
+      const versionName =
+        body.match(/versionName:\s*([^\s|\n]+)/)?.[1]?.trim() ||
+        tag.replace(/^v/, '') ||
+        `1.0.${versionCode}`;
+      const apkAsset = (release.assets || []).find(
+        (a) =>
+          typeof a?.name === 'string' &&
+          a.name.toLowerCase().endsWith('.apk') &&
+          typeof a.browser_download_url === 'string' &&
+          a.browser_download_url.startsWith('https://')
+      );
+      if (!versionCode || !apkAsset?.browser_download_url) {
+        res.status(404).json({ error: 'No hay APK disponible en la release' });
+        return;
+      }
+      res.json({
+        version_code: versionCode,
+        version_name: versionName,
+        apk_url: apkAsset.browser_download_url,
+      });
+    } catch {
+      res.status(502).json({ error: 'Error consultando actualizaciones' });
+    }
   });
 
   // Kings Hub / Google APK session verification

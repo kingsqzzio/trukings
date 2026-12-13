@@ -22,6 +22,7 @@ import {
   hydrateServerProfileApi,
   leaveGameRoom,
   logoutSession,
+  openNativeGoogleAccountPicker,
   resetPartnerProfileApi,
   saveActiveRoomCode,
   setLocalPlayerName,
@@ -655,54 +656,78 @@ export default function App() {
     }
   };
 
-  const handleLinkEmail = async (email: string) => {
-    const canonical = setLinkedEmail(email);
-    if (!canonical) return;
-    setLinkedEmailState(canonical);
-    setRememberedEmailsState(getRememberedEmails());
-    setUser((prev) =>
-      prev
-        ? {
-            ...prev,
-            email: canonical,
-            name:
-              prev.name === 'Jugador' || prev.name === 'Jugador Local' || prev.name.includes('@')
-                ? canonical.split('@')[0]
-                : prev.name,
-          }
-        : prev
-    );
+  const handleLinkEmail = useCallback(
+    async (email: string) => {
+      const canonical = setLinkedEmail(email);
+      if (!canonical) return;
+      setLinkedEmailState(canonical);
+      setRememberedEmailsState(getRememberedEmails());
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              email: canonical,
+              name:
+                prev.name === 'Jugador' || prev.name === 'Jugador Local' || prev.name.includes('@')
+                  ? canonical.split('@')[0]
+                  : prev.name,
+            }
+          : prev
+      );
 
-    try {
-      const cloudP = await fetchProfileFromFirestore(canonical);
-      if (cloudP) {
-        setProfile(cloudP);
-        hydratedServerOnceRef.current = true;
-        hydrateServerProfileApi(cloudP).catch(() => {});
-        if (
-          cloudP.display_name &&
-          cloudP.display_name !== 'Jugador' &&
-          cloudP.display_name !== 'Jugador Local'
-        ) {
-          setLocalPlayerName(cloudP.display_name);
-          setUser((prev) => (prev ? { ...prev, name: cloudP.display_name! } : prev));
+      try {
+        const cloudP = await fetchProfileFromFirestore(canonical);
+        if (cloudP) {
+          setProfile(cloudP);
+          hydratedServerOnceRef.current = true;
+          hydrateServerProfileApi(cloudP).catch(() => {});
+          if (
+            cloudP.display_name &&
+            cloudP.display_name !== 'Jugador' &&
+            cloudP.display_name !== 'Jugador Local'
+          ) {
+            setLocalPlayerName(cloudP.display_name);
+            setUser((prev) => (prev ? { ...prev, name: cloudP.display_name! } : prev));
+          }
+          showError(`¡Cuenta vinculada con ${canonical}! Perfil recuperado de Firestore.`);
+        } else if (profileRef.current) {
+          const toSave: PartnerProfile = {
+            ...profileRef.current,
+            userEmail: canonical,
+            display_name: profileRef.current.display_name || canonical.split('@')[0],
+          };
+          await saveProfileToFirestore(toSave, canonical);
+          hydrateServerProfileApi(toSave).catch(() => {});
+          showError(`¡Cuenta vinculada con ${canonical}! Sincronización en la nube activa.`);
         }
-        showError(`¡Cuenta vinculada con ${canonical}! Perfil recuperado de Firestore.`);
-      } else if (profile) {
-        const toSave: PartnerProfile = {
-          ...profile,
-          userEmail: canonical,
-          display_name: profile.display_name || user?.name || canonical.split('@')[0],
-        };
-        await saveProfileToFirestore(toSave, canonical);
-        hydrateServerProfileApi(toSave).catch(() => {});
-        showError(`¡Cuenta vinculada con ${canonical}! Sincronización en la nube activa.`);
+      } catch {
+        showError(`Cuenta vinculada con ${canonical}.`);
       }
-    } catch {
-      showError(`Cuenta vinculada con ${canonical}.`);
+      loadRooms();
+    },
+    [loadRooms, showError]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.__trukingsOnGoogleAccountSelected = (email: string) => {
+      void handleLinkEmail(email);
+    };
+    window.__trukingsOnGoogleAccountCancelled = () => {
+      // User dismissed native Google account picker
+    };
+    return () => {
+      delete window.__trukingsOnGoogleAccountSelected;
+      delete window.__trukingsOnGoogleAccountCancelled;
+    };
+  }, [handleLinkEmail]);
+
+  const handleRequestLinkAccount = useCallback(() => {
+    const openedNative = openNativeGoogleAccountPicker();
+    if (!openedNative) {
+      setProfileOpen(true);
     }
-    loadRooms();
-  };
+  }, []);
 
   const handleUnlinkEmail = () => {
     clearLinkedEmail();
@@ -773,6 +798,7 @@ export default function App() {
             onJoinRoom={handleJoinRoom}
             onOpenRules={() => setRulesOpen(true)}
             onOpenProfile={() => setProfileOpen(true)}
+            onRequestLinkAccount={handleRequestLinkAccount}
             onSaveDisplayName={handleSaveDisplayName}
             onLogout={handleLogout}
             linkedEmail={linkedEmail}
@@ -790,6 +816,7 @@ export default function App() {
         onReset={handleResetProfile}
         onLogout={handleLogout}
         onLinkEmail={handleLinkEmail}
+        onRequestLinkAccount={handleRequestLinkAccount}
         onUnlinkEmail={handleUnlinkEmail}
         linkedEmail={linkedEmail}
         rememberedEmails={rememberedEmails}

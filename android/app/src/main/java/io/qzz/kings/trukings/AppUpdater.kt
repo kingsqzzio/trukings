@@ -28,6 +28,9 @@ import java.security.MessageDigest
 
 object AppUpdater {
     private const val APK_FILE_NAME = "trukings-latest.apk"
+    private const val RENDER_UPDATE_ENDPOINT = "https://trukings.onrender.com/trukings/api/apk/latest"
+
+    private var pendingInstallFile: File? = null
 
     data class ReleaseInfo(
         val versionCode: Int,
@@ -50,17 +53,29 @@ object AppUpdater {
         }
     }
 
+    fun resumePendingInstallIfAuthorized(activity: AppCompatActivity) {
+        val file = pendingInstallFile ?: return
+        if (!file.exists()) {
+            pendingInstallFile = null
+            return
+        }
+        if (activity.packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = null
+            promptInstallApk(activity, file)
+        }
+    }
+
     suspend fun checkAndPromptUpdate(
         activity: AppCompatActivity,
         idToken: String?,
         silentIfUpToDate: Boolean = true,
     ) {
+        val githubRepo = BuildConfig.GITHUB_REPO.trim()
         val updateEndpoint = BuildConfig.APK_UPDATE_URL.trim()
-        if (!updateEndpoint.startsWith("https://")) return
-
         val sessionCookies = resolveSessionCookies(updateEndpoint)
+
         val (release, unauthorized) = withContext(Dispatchers.IO) {
-            fetchLatestRelease(updateEndpoint, idToken, sessionCookies)
+            resolveLatestRelease(githubRepo, updateEndpoint, idToken, sessionCookies)
         }
 
         if (activity.isFinishing || activity.isDestroyed) return
@@ -68,7 +83,7 @@ object AppUpdater {
         if (release == null) {
             if (!silentIfUpToDate) {
                 val msg = if (unauthorized) {
-                    "Inicia sesión en Kings Hub para buscar y descargar actualizaciones."
+                    "No se pudo verificar la actualización sin sesión de Kings Hub."
                 } else {
                     "No se pudo verificar si hay actualizaciones ahora."
                 }
@@ -98,7 +113,89 @@ object AppUpdater {
         }
     }
 
-    private fun fetchLatestRelease(
+    private fun resolveLatestRelease(
+        githubRepo: String,
+        kingsHubEndpoint: String,
+        idToken: String?,
+        sessionCookies: String?,
+    ): Pair<ReleaseInfo?, Boolean> {
+        if (githubRepo.contains("/")) {
+            val ghRelease = fetchGitHubLatestRelease(githubRepo)
+            if (ghRelease != null) {
+                return Pair(ghRelease, false)
+            }
+        }
+
+        val renderEndpoint = if (githubRepo.contains("/")) {
+            "$RENDER_UPDATE_ENDPOINT?repo=${Uri.encode(githubRepo)}"
+        } else {
+            RENDER_UPDATE_ENDPOINT
+        }
+        val (renderRelease, _) = fetchLatestReleaseJson(renderEndpoint, idToken = null, sessionCookies = null)
+        if (renderRelease != null) {
+            return Pair(renderRelease, false)
+        }
+
+        if (kingsHubEndpoint.startsWith("https://")) {
+            return fetchLatestReleaseJson(kingsHubEndpoint, idToken, sessionCookies)
+        }
+
+        return Pair(null, false)
+    }
+
+    private fun fetchGitHubLatestRelease(repo: String): ReleaseInfo? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val endpoint = "https://api.github.com/repos/$repo/releases/latest"
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "TruKings-Android/${BuildConfig.VERSION_NAME}")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val raw = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(raw)
+            val tagName = json.optString("tag_name", "").trim()
+            val body = json.optString("body", "")
+
+            val codeFromBody = Regex("versionCode:\\s*(\\d+)").find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val codeFromTag = Regex("(\\d+)$").find(tagName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val versionCode = codeFromBody ?: codeFromTag ?: 0
+
+            val nameFromBody = Regex("versionName:\\s*([^\\s|\\n]+)").find(body)?.groupValues?.getOrNull(1)?.trim()
+            val versionName = nameFromBody
+                ?: tagName.removePrefix("v").takeIf { it.isNotBlank() }
+                ?: "1.0.$versionCode"
+
+            var apkUrl = ""
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "").lowercase()
+                    val url = asset.optString("browser_download_url", "").trim()
+                    if (name.endsWith(".apk") && url.startsWith("https://")) {
+                        apkUrl = url
+                        break
+                    }
+                }
+            }
+
+            if (versionCode <= 0 || apkUrl.isEmpty()) {
+                null
+            } else {
+                ReleaseInfo(versionCode = versionCode, versionName = versionName, apkUrl = apkUrl)
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun fetchLatestReleaseJson(
         endpoint: String,
         idToken: String?,
         sessionCookies: String?,
@@ -154,16 +251,20 @@ object AppUpdater {
         if (targetFile.exists()) {
             targetFile.delete()
         }
+        pendingInstallFile = null
+
+        val downloadHost = Uri.parse(release.apkUrl).host?.lowercase().orEmpty()
+        val isKingsHubHost = downloadHost.endsWith("kings.qzz.io")
 
         val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val request = DownloadManager.Request(Uri.parse(release.apkUrl))
             .setTitle("TruKings ${release.versionName}")
             .setDescription("Descargando actualización...")
             .apply {
-                if (!idToken.isNullOrBlank()) {
+                if (isKingsHubHost && !idToken.isNullOrBlank()) {
                     addRequestHeader("Authorization", "Bearer $idToken")
                 }
-                if (!sessionCookies.isNullOrBlank()) {
+                if (isKingsHubHost && !sessionCookies.isNullOrBlank()) {
                     addRequestHeader("Cookie", sessionCookies)
                 }
             }
@@ -187,8 +288,31 @@ object AppUpdater {
                 } catch (_: IllegalArgumentException) {
                 }
 
+                val query = DownloadManager.Query().setFilterById(downloadId)
+                var succeeded = false
+                try {
+                    dm.query(query)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                            if (statusIdx >= 0 && cursor.getInt(statusIdx) == DownloadManager.STATUS_SUCCESSFUL) {
+                                succeeded = true
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    succeeded = targetFile.exists()
+                }
+
                 if (!activity.isFinishing && !activity.isDestroyed) {
-                    promptInstallApk(activity, targetFile)
+                    if (succeeded && targetFile.exists()) {
+                        promptInstallApk(activity, targetFile)
+                    } else {
+                        Toast.makeText(
+                            activity,
+                            "No se pudo completar la descarga de la actualización.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
         }
@@ -220,9 +344,10 @@ object AppUpdater {
         }
 
         if (!activity.packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = apkFile
             AlertDialog.Builder(activity)
                 .setTitle("Permiso necesario")
-                .setMessage("Autoriza la instalación de actualizaciones para TruKings en los ajustes del sistema.")
+                .setMessage("Autoriza la instalación de actualizaciones para TruKings en los ajustes del sistema y regresa para instalar.")
                 .setPositiveButton("Abrir ajustes") { _, _ ->
                     val settingsIntent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -230,7 +355,9 @@ object AppUpdater {
                     )
                     activity.startActivity(settingsIntent)
                 }
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton("Cancelar") { _, _ ->
+                    pendingInstallFile = null
+                }
                 .show()
             return
         }

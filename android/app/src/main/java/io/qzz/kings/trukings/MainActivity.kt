@@ -1,5 +1,6 @@
 package io.qzz.kings.trukings
 
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -18,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -28,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
@@ -38,6 +41,32 @@ class MainActivity : AppCompatActivity() {
     private var hasCompletedInitialLoad: Boolean = false
     private var mainFrameLoadFailed: Boolean = false
     private var activeStartUrl: String = LOCAL_APP_URL
+
+    private val googleAccountPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val pickedEmail =
+                if (result.resultCode == RESULT_OK) {
+                    result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim()
+                } else {
+                    null
+                }
+            if (!pickedEmail.isNullOrBlank()) {
+                val safeEmail = JSONObject.quote(pickedEmail)
+                binding.webView.post {
+                    binding.webView.evaluateJavascript(
+                        "window.__trukingsOnGoogleAccountSelected && window.__trukingsOnGoogleAccountSelected($safeEmail);",
+                        null
+                    )
+                }
+            } else {
+                binding.webView.post {
+                    binding.webView.evaluateJavascript(
+                        "window.__trukingsOnGoogleAccountCancelled && window.__trukingsOnGoogleAccountCancelled();",
+                        null
+                    )
+                }
+            }
+        }
 
     companion object {
         private const val LOCAL_APP_URL = "https://localhost/trukings/"
@@ -92,6 +121,11 @@ class MainActivity : AppCompatActivity() {
         checkUpdatesOnStartup()
     }
 
+    override fun onResume() {
+        super.onResume()
+        AppUpdater.resumePendingInstallIfAuthorized(this)
+    }
+
     private fun hasBundledLocalAssets(): Boolean {
         return try {
             assets.open("$ASSETS_ROOT/index.html").use { true }
@@ -107,6 +141,33 @@ class MainActivity : AppCompatActivity() {
                 idToken = null,
                 silentIfUpToDate = true
             )
+        }
+    }
+
+    private fun launchNativeGoogleAccountPicker() {
+        uiScope.launch {
+            try {
+                val intent = AccountManager.newChooseAccountIntent(
+                    null,
+                    null,
+                    arrayOf("com.google"),
+                    "Elige tu cuenta de Google para vincular tu perfil de TruKings",
+                    null,
+                    null,
+                    null
+                )
+                googleAccountPickerLauncher.launch(intent)
+            } catch (_: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "No se pudo abrir el selector de cuentas de Google.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                binding.webView.evaluateJavascript(
+                    "window.__trukingsOnGoogleAccountCancelled && window.__trukingsOnGoogleAccountCancelled();",
+                    null
+                )
+            }
         }
     }
 
@@ -383,6 +444,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getAppVersion(): String {
             return "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        }
+
+        @JavascriptInterface
+        fun pickGoogleAccount() {
+            launchNativeGoogleAccountPicker()
         }
 
         @JavascriptInterface
