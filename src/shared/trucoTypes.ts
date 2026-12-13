@@ -29,6 +29,8 @@ export type JuegoQueryAnswer =
   | 'Tengo poco'
   | 'Ven'
   | 'No vengas'
+  | 'Juega la mayor'
+  | 'Juega pasando'
   | 'No vayas'
   | 'No tengo nada';
 
@@ -44,7 +46,7 @@ export type EnvidoQueryAnswer =
   | 'Nada / No ligo';
 
 
-export type QueryType = 'juego' | 'envido' | 'vengo';
+export type QueryType = 'juego' | 'envido' | 'vengo' | 'vengo_fallback';
 
 export interface TableQuery {
   id: string;
@@ -102,7 +104,15 @@ export interface PendingTruco {
   declineStake: number;
 }
 
-export type PartnerDirective = 'voy' | 'juega_pequeno' | 'juega_alto' | 'pasa';
+export type PartnerDirective =
+  | 'voy'
+  | 'juega_pequeno'
+  | 'juega_alto'
+  | 'pasa'
+  | 'pega_truco'
+  | 'pega_truco_alto'
+  | 'pega_truco_pequeno'
+  | 'pega_truco_pasa';
 
 
 export interface PlayedCard {
@@ -126,7 +136,7 @@ export interface PlayerSeat {
   playedCards: PlayedCard[];
   peekedPartnerCard?: Card | null;
   hasFlor: boolean;
-  florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley';
+  florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley' | 'burned';
   declaredALey?: boolean;
   leyEnvidoAmount?: number;
   leyEnvidoIsFalta?: boolean;
@@ -236,6 +246,7 @@ export interface TrucoGameState {
   activeQuery: TableQuery | null;
   vengoResolvedBaza: number;
   teamDirectives: [PartnerDirective | null, PartnerDirective | null];
+  partnerHoldTeams?: [boolean, boolean];
   bubbles: SpeechBubble[];
   logs: HandEventLog[];
   handSummary: HandResultSummary | null;
@@ -294,5 +305,6 @@ export type PlayerAction =
   | { type: 'fold_mazo' }
   | { type: 'ask_query'; queryType: QueryType }
   | { type: 'answer_query'; answer: JuegoQueryAnswer | EnvidoQueryAnswer }
-  | { type: 'send_directive'; directive: PartnerDirective };
+  | { type: 'send_directive'; directive: PartnerDirective }
+  | { type: 'hold_partner'; hold: boolean };
 

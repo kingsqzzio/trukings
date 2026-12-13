@@ -207,7 +207,7 @@ export default function App() {
               if (freshBubbles.length > 0) {
                 soundFx.playCanto();
                 const latest = freshBubbles[freshBubbles.length - 1];
-                if (latest.text !== 'Respondió al compañero') {
+                if (latest.text !== 'Respondió al compañero' && latest.text !== 'Seña al compañero') {
                   const speakerSeat = next.seats[latest.seat];
                   const gender = speakerSeat?.isBot
                     ? getBotPersonality(speakerSeat.botPersonalityId).gender

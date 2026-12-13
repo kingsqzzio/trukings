@@ -53,6 +53,7 @@ interface InternalRoom {
   matchEndCleanupTimer: NodeJS.Timeout | null;
   queryWaitUntil: number;
   lastCantoAt: number;
+  partnerHoldUntil: [number, number];
 }
 
 const rooms = new Map<string, InternalRoom>();
@@ -185,6 +186,7 @@ export function createRoom(
     activeQuery: null,
     vengoResolvedBaza: -1,
     teamDirectives: [null, null],
+    partnerHoldTeams: [false, false],
     bubbles: [],
     logs: [],
     handSummary: null,
@@ -206,6 +208,7 @@ export function createRoom(
     matchEndCleanupTimer: null,
     queryWaitUntil: 0,
     lastCantoAt: 0,
+    partnerHoldUntil: [0, 0],
   };
 
   rooms.set(roomId, room);
@@ -636,6 +639,7 @@ function startNewHand(room: InternalRoom) {
   state.activeQuery = null;
   state.vengoResolvedBaza = -1;
   state.teamDirectives = [null, null];
+  state.partnerHoldTeams = [false, false];
   state.bubbles = [];
   state.handSummary = null;
   state.handReviewUntil = null;
@@ -646,6 +650,7 @@ function startNewHand(room: InternalRoom) {
   room.telemetry = createEmptyTelemetry();
   room.queryWaitUntil = 0;
   room.lastCantoAt = 0;
+  room.partnerHoldUntil = [0, 0];
 
   const deck = shuffleDeck(createSpanishDeck());
   let cursor = 0;
@@ -746,13 +751,15 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
   const { state } = room;
   const order = getSeatOrderFromMano(state.manoSeat, state.seats.length);
 
-  // Determine teams with valid active Flor
+  // Determine teams with valid active Flor (burned or un-sung Pie Flor is NEVER paid)
   const activeFlorSeats = state.seats.filter(
     (s) =>
       s.hasFlor &&
       (s.florState === 'sung_entrada' ||
         s.florState === 'sung_ley' ||
-        (state.bazaIndex === 0 && s.florState === 'hidden_for_ley'))
+        (state.bazaIndex === 0 &&
+          s.florState === 'hidden_for_ley' &&
+          s.seat !== state.dealerSeat))
   );
   const team0FlorSeats = activeFlorSeats.filter((s) => s.team === 0);
   const team1FlorSeats = activeFlorSeats.filter((s) => s.team === 1);
@@ -1121,6 +1128,8 @@ function advanceTurnAfterCardPlay(room: InternalRoom) {
     // Start next baza and clear round-specific directives
     state.bazaIndex = (state.bazaIndex + 1) as 0 | 1 | 2;
     state.teamDirectives = [null, null];
+    state.partnerHoldTeams = [false, false];
+    room.partnerHoldUntil = [0, 0];
     state.vengoResolvedBaza = -1;
 
     // Next leader is the player who played the winning card of this baza (or Mano if parda)
@@ -1170,12 +1179,14 @@ function scheduleBotIfNeeded(room: InternalRoom) {
   const { state } = room;
   if (state.phase !== 'PLAYING') return;
 
-  // Wait if a bot asked a query to a human ('vengo' waits until answered; others wait up to 15s)
+  // Wait if a bot asked a query to a human ('vengo' / 'vengo_fallback' wait until answered; others wait up to 20s)
   if (
     state.activeQuery &&
     !state.activeQuery.answerText &&
     !state.seats[state.activeQuery.toSeat]?.isBot &&
-    (state.activeQuery.type === 'vengo' || Date.now() < room.queryWaitUntil)
+    (state.activeQuery.type === 'vengo' ||
+      state.activeQuery.type === 'vengo_fallback' ||
+      Date.now() < room.queryWaitUntil)
   ) {
     room.botTimer = setTimeout(() => scheduleBotIfNeeded(room), 600);
     return;
@@ -1261,6 +1272,16 @@ function scheduleBotIfNeeded(room: InternalRoom) {
   }
 
   if (actingBotSeat === null) return;
+
+  const actingBotTeam = state.seats[actingBotSeat].team;
+  if (room.partnerHoldUntil[actingBotTeam] > Date.now()) {
+    room.botTimer = setTimeout(() => scheduleBotIfNeeded(room), 500);
+    return;
+  }
+  if (state.partnerHoldTeams?.[actingBotTeam]) {
+    state.partnerHoldTeams[actingBotTeam] = false;
+    room.partnerHoldUntil[actingBotTeam] = 0;
+  }
 
   const targetSeat = actingBotSeat;
   const elapsedSinceCanto = room.lastCantoAt > 0 ? Date.now() - room.lastCantoAt : 99999;
@@ -1498,20 +1519,56 @@ function applyActionInternal(
     return { ok: false, error: 'La mano no está activa' };
   }
 
+  // Pause/unpause partner bot while human partner has the Signal menu open
+  if (action.type === 'hold_partner') {
+    if (state.mode !== '2v2') return { ok: true };
+    if (!state.partnerHoldTeams) state.partnerHoldTeams = [false, false];
+    if (action.hold && !seat.folded) {
+      room.partnerHoldUntil[seat.team] = Date.now() + 60_000;
+      state.partnerHoldTeams[seat.team] = true;
+    } else {
+      room.partnerHoldUntil[seat.team] = 0;
+      state.partnerHoldTeams[seat.team] = false;
+    }
+    broadcastRoom(room);
+    scheduleBotIfNeeded(room);
+    return { ok: true };
+  }
+
   // Consultas en mesa (2v2)
   if (action.type === 'ask_query') {
     if (state.mode !== '2v2') return { ok: false, error: 'Solo disponible en 2v2' };
     const partnerIdx = getPartnerSeat(seatIdx, 4);
     if (partnerIdx === null) return { ok: false, error: 'Sin compañero' };
 
+    room.partnerHoldUntil[seat.team] = 0;
+    if (state.partnerHoldTeams) state.partnerHoldTeams[seat.team] = false;
+
+    let oppMax = -1;
+    let teamMax = -1;
+    for (const p of state.currentBazaCards) {
+      const pwr = getPlayedCardPower(p, state.vira);
+      if (p.team === seat.team) {
+        if (pwr > teamMax) teamMax = pwr;
+      } else {
+        if (pwr > oppMax) oppMax = pwr;
+      }
+    }
+
     const questionText =
       action.queryType === 'vengo'
-        ? '¿Voy?'
-        : action.queryType === 'juego'
-          ? state.pendingTruco && state.pendingTruco.awaitingTeam === seat.team
-            ? '¿Qué tienes?'
-            : '¿Voy?'
-          : '¿Cómo estás de Envite?';
+        ? oppMax >= 0 && oppMax > teamMax
+          ? 'Tengo que ir, ¿vengo o no?'
+          : '¿Tengo que ir?'
+        : action.queryType === 'vengo_fallback'
+          ? 'No puedo con algo mayor, ¿juego la mayor o paso?'
+          : action.queryType === 'juego'
+            ? state.pendingTruco && state.pendingTruco.awaitingTeam === seat.team
+              ? '¿Qué tienes?'
+              : seat.isBot && state.turnSeat === seatIdx
+                ? '¿Qué tienes? ¿Pego Truco?'
+                : '¿Voy?'
+            : '¿Cómo estás de Envite?';
 
     state.activeQuery = {
       id: makeId('q'),
@@ -1531,10 +1588,18 @@ function applyActionInternal(
 
     if (seat.isBot) {
       room.telemetry.botQueriedThisHand = true;
+      if (action.queryType === 'envido') {
+        room.telemetry.botQueriedEnvidoThisHand = true;
+      } else if (
+        action.queryType === 'juego' &&
+        !room.telemetry.botQueriedJuegoBazas.includes(state.bazaIndex)
+      ) {
+        room.telemetry.botQueriedJuegoBazas.push(state.bazaIndex);
+      }
       room.queryWaitUntil = !state.seats[partnerIdx].isBot
-        ? action.queryType === 'vengo'
+        ? action.queryType === 'vengo' || action.queryType === 'vengo_fallback'
           ? Number.MAX_SAFE_INTEGER
-          : Date.now() + 15000
+          : Date.now() + 20000
         : 0;
     } else {
       room.telemetry.humanQueryType = action.queryType;
@@ -1554,7 +1619,7 @@ function applyActionInternal(
     state.activeQuery.answerText = action.answer;
     const isPrivateTeamReply =
       state.activeQuery.type === 'envido' || state.activeQuery.type === 'juego';
-    if (state.activeQuery.type === 'vengo') {
+    if (state.activeQuery.type === 'vengo' || state.activeQuery.type === 'vengo_fallback') {
       state.vengoResolvedBaza = state.bazaIndex;
     }
     room.queryWaitUntil = 0;
@@ -1579,18 +1644,31 @@ function applyActionInternal(
     return { ok: true };
   }
 
-  // Tactical directive to partner in 2v2: "¡Voy!" or "Juega pasando"
+  // Tactical directive to partner in 2v2 (clears partner hold immediately)
   if (action.type === 'send_directive') {
     if (state.mode !== '2v2') return { ok: false, error: 'Solo disponible en 2v2' };
     if (seat.folded) return { ok: false, error: 'Te fuiste al mazo' };
+    room.partnerHoldUntil[seat.team] = 0;
+    if (state.partnerHoldTeams) state.partnerHoldTeams[seat.team] = false;
     state.teamDirectives[seat.team] = action.directive;
+
     let label = '¡Voy! (A ganar)';
     if (action.directive === 'pasa') label = 'Juega pasando (voltea)';
-    else if (action.directive === 'juega_pequeno') label = 'Juega pequeño';
+    else if (action.directive === 'juega_pequeno') label = 'Juega bajo';
     else if (action.directive === 'juega_alto') label = 'Juega alto';
+    else if (action.directive === 'pega_truco') label = '¡Pega Truco!';
+    else if (action.directive === 'pega_truco_alto') label = '¡Pega Truco y juega alto!';
+    else if (action.directive === 'pega_truco_pequeno') label = '¡Pega Truco y juega bajo!';
+    else if (action.directive === 'pega_truco_pasa') label = '¡Pega Truco y pasa!';
 
-    addBubble(room, seatIdx, label, 'reply');
-    addLog(room, `${seat.name}: "${label}"`, seat.team);
+    addBubble(room, seatIdx, label, 'reply', seat.team, 'Seña al compañero');
+    addLog(
+      room,
+      `${seat.name} (seña): "${label}"`,
+      seat.team,
+      seat.team,
+      `${seat.name} hizo seña a su compañero.`
+    );
     broadcastRoom(room);
     scheduleBotIfNeeded(room);
     return { ok: true };
@@ -1875,13 +1953,14 @@ function applyActionInternal(
       return { ok: false, error: 'No hay Flor pendiente' };
     }
     if (!seat.hasFlor) {
-      return { ok: false, error: 'Necesitas tener Flor para subir a Contraflor' };
+      return { ok: false, error: 'Necesitas tener Flor para envidar con Flor' };
     }
     if (seat.florState === 'available' || seat.florState === 'hidden_for_ley') {
       seat.florState = state.bazaIndex === 1 ? 'sung_ley' : 'sung_entrada';
     }
     const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
-    const label = action.level === 3 ? '¡Contraflor al Resto!' : '¡Contraflor!';
+    const label =
+      action.level === 3 ? '¡Con Flor Quiero y al Resto!' : '¡Con Flor Quiero y Envido!';
     const newStake = action.level === 3 ? calculateFaltaPoints(state.scores) : 6;
     state.pendingFlor = {
       ...state.pendingFlor,
@@ -1916,10 +1995,10 @@ function applyActionInternal(
     const addAmt = Math.max(1, Math.min(24, Math.floor(action.addAmount || 2)));
     const newStake = action.isFalta ? faltaPts : prev.currentStake + addAmt;
     const label = action.isFalta
-      ? '¡Con Flor Falta Envido!'
+      ? '¡Con Flor Quiero y al Resto!'
       : addAmt === 2
-        ? '¡Con Flor Envido!'
-        : `¡Con Flor y ${addAmt} más!`;
+        ? '¡Con Flor Quiero y Envido!'
+        : `¡Con Flor Quiero y ${addAmt} más!`;
 
     state.pendingFlor = {
       ...prev,
@@ -2043,13 +2122,7 @@ function applyActionInternal(
       return { ok: false, error: 'No hay Envido pendiente para tu equipo' };
     }
     // Non-Pie player with Flor declining Envido in Baza 1 reserves Flor A Ley; El Pie cannot go A Ley
-    if (seat.hasFlor && seat.florState === 'available') {
-      if (seatIdx === state.dealerSeat) {
-        return {
-          ok: false,
-          error: 'El Pie nunca puede salir A Ley; si tienes Flor debes cantar ¡Flor!',
-        };
-      }
+    if (seat.hasFlor && seat.florState === 'available' && seatIdx !== state.dealerSeat) {
       seat.florState = 'hidden_for_ley';
       if (!seat.isBot) room.telemetry.humanWentALey = true;
     }
@@ -2167,6 +2240,12 @@ function applyActionInternal(
       room.telemetry.humanCalledTruco = true;
     }
 
+    const dir = state.teamDirectives[seat.team];
+    if (dir === 'pega_truco') state.teamDirectives[seat.team] = null;
+    else if (dir === 'pega_truco_alto') state.teamDirectives[seat.team] = 'juega_alto';
+    else if (dir === 'pega_truco_pequeno') state.teamDirectives[seat.team] = 'juega_pequeno';
+    else if (dir === 'pega_truco_pasa') state.teamDirectives[seat.team] = 'pasa';
+
     addBubble(room, seatIdx, `¡${label}!`, 'canto');
     addLog(room, `${seat.name} canta ¡${label}!`, seat.team);
     broadcastRoom(room);
@@ -2245,6 +2324,12 @@ function applyActionInternal(
       room.telemetry.humanCalledTruco = true;
     }
 
+    const dir = state.teamDirectives[seat.team];
+    if (dir === 'pega_truco') state.teamDirectives[seat.team] = null;
+    else if (dir === 'pega_truco_alto') state.teamDirectives[seat.team] = 'juega_alto';
+    else if (dir === 'pega_truco_pequeno') state.teamDirectives[seat.team] = 'juega_pequeno';
+    else if (dir === 'pega_truco_pasa') state.teamDirectives[seat.team] = 'pasa';
+
     const bubbleText = nextLevel === 4 ? '¡Quiero y la Falta!' : `¡Quiero y ${label}!`;
     addBubble(room, seatIdx, bubbleText, 'canto');
     addLog(room, `${seat.name}: "${bubbleText}"`, seat.team);
@@ -2290,12 +2375,19 @@ function applyActionInternal(
       return { ok: false, error: 'No es tu turno' };
     }
 
-    // Check mandatory Flor A Ley before playing 2nd card
+    // If player reserved Flor A Ley in Baza 1 and plays their 2nd card WITHOUT singing Flor first -> BURN it (unpaid)!
     if (state.bazaIndex === 1 && seat.florState === 'hidden_for_ley') {
-      return {
-        ok: false,
-        error: 'Debes cantar tu Flor (A Ley) obligatoriamente antes de tirar tu segunda carta',
-      };
+      seat.florState = 'burned';
+      seat.hasFlor = false;
+      seat.leyEnvidoAmount = 0;
+      seat.leyEnvidoIsFalta = false;
+      addLog(
+        room,
+        `${seat.name} jugó su 2.ª carta sin cantar la Flor guardada: ¡Flor quemada, no se paga!`,
+        seat.team,
+        seat.team,
+        `${seat.name} jugó su 2.ª carta.`
+      );
     }
 
     const cardIndex = seat.hand.findIndex((c) => c.id === action.cardId);
@@ -2304,20 +2396,21 @@ function applyActionInternal(
     }
 
     // If player had Flor in Baza 1 and plays their 1st card without singing it:
-    // El Pie NEVER goes A Ley (must sing Flor first); non-Pie enters Salir a Ley.
+    // El Pie cannot go A Ley (if un-sung, Flor burns like an uncalled Envido); non-Pie enters Salir a Ley.
     if (
       state.bazaIndex === 0 &&
       seat.playedCards.length === 0 &&
       seat.florState === 'available'
     ) {
       if (seatIdx === state.dealerSeat) {
-        return {
-          ok: false,
-          error: 'El Pie nunca puede salir A Ley; tienes Flor y debes cantarla antes de jugar tu primera carta',
-        };
+        seat.florState = 'burned';
+        seat.hasFlor = false;
+        seat.leyEnvidoAmount = 0;
+        seat.leyEnvidoIsFalta = false;
+      } else {
+        seat.florState = 'hidden_for_ley';
+        if (!seat.isBot) room.telemetry.humanWentALey = true;
       }
-      seat.florState = 'hidden_for_ley';
-      if (!seat.isBot) room.telemetry.humanWentALey = true;
     }
 
     const isFaceDown = Boolean(action.faceDown);

@@ -377,7 +377,8 @@ export function getTeamForSeat(seat: number): TeamId {
 export function formatCardName(card: Card, vira: Card | null = null): string {
   const tag = getCardSpecialTag(card, vira);
   const base = `${RANK_LABELS[card.rank]} de ${SUIT_LABELS[card.suit]}`;
-  return tag ? `${base} (${tag})` : base;
+  if (!tag || tag === 'Perico' || tag === 'Perica') return base;
+  return `${base} (${tag})`;
 }
 
 export function getPlayedCardPower(

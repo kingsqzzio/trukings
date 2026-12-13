@@ -88,13 +88,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
 
           <section className="space-y-2">
             <h3 className="font-display text-base font-semibold text-[#F5C542]">
-              4. La Flor, El Pie, Más a Ley y Envido de Flor
+              4. La Flor, Más a Ley y Envido de Flor
             </h3>
             <p className="text-[#CBD8D1]">
-              Tienes Flor con 3 cartas de la misma pinta, Perico/Perica + 2 de la misma pinta, o Perico + Perica + cualquier carta. <strong>El Pie nunca puede salir A Ley:</strong> si tiene Flor debe cantarla en 1.ª baza. Si alguien canta Flor, la única forma de envidar es teniendo otra Flor (<em>Tengo Flor y la mía envidada</em>, <em>Contraflor</em> o <em>Al Resto</em>). Al envidar una Flor, la otra puede querer, aumentar o decir <strong>«No quiero, la mía es chica»</strong>.
+              Tienes Flor con 3 cartas de la misma pinta, Perico/Perica + 2 de la misma pinta, o Perico + Perica + cualquier carta. <strong>El Pie no puede salir A Ley:</strong> si no canta su Flor, se pierde y no se paga. Si alguien canta Flor, la única forma de envidar es teniendo otra Flor (<em>Tengo Flor y la mía envidada</em>, <em>Con Flor Quiero y Envido / X más</em> o <em>al Resto</em>). Al envidar una Flor, la otra puede querer, aumentar o decir <strong>«No quiero, la mía es chica»</strong>.
             </p>
             <p className="text-[#CBD8D1]">
-              <strong>Salir A Ley y Más a Ley:</strong> No requiere tener Flor; puedes jugar Truco y Envido igual. Si un rival sale A Ley y tienes Flor (sin ser El Pie), puedes responder <em>Más a Ley juego</em>, <em>Más a Ley juego y Envido</em> o cantar <em>Tengo Flor y la mía envidada</em>. Quien reserve Flor A Ley debe cantarla antes de jugar su 2.ª carta.
+              <strong>Salir A Ley y Más a Ley:</strong> No requiere tener Flor; puedes jugar Truco y Envido igual. Si un rival sale A Ley y tienes Flor (sin ser El Pie), puedes responder <em>Más a Ley juego</em>, <em>Más a Ley juego y Envido</em> o cantar <em>Tengo Flor y la mía envidada</em>. Quien reserve Flor A Ley debe cantarla antes de jugar su 2.ª carta; si juega la 2.ª carta sin cantarla, la Flor se quema y no se paga.
             </p>
           </section>
 
@@ -112,7 +112,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
               6. Señales y Consultas Privadas (2v2)
             </h3>
             <p className="text-[#CBD8D1]">
-              Al repartir en 2v2 ves la primera carta que recibe tu compañero. Toca el nombre o ícono de tu compañero para consultar con <strong>¿Voy?</strong>, <strong>¿Qué tienes?</strong> o <strong>¿Envite?</strong>, o enviar directivas. Las respuestas a consultas de <strong>Envite</strong> y <strong>Truco</strong> son privadas: solo tu compañero ve tu respuesta (los rivales solo notan que hubo una respuesta).
+              Al repartir en 2v2 ves la primera carta que recibe tu compañero. Toca el nombre de tu compañero para pausarlo mientras eliges una consulta (<strong>¿Voy?</strong>, <strong>¿Qué tienes?</strong>, <strong>¿Envite?</strong>) o una seña (<strong>Voy</strong>, <strong>Juega alto/bajo</strong>, <strong>Pega Truco</strong> y combinaciones). Las respuestas de <strong>Envite</strong> y <strong>Truco</strong> y las señas son privadas entre compañeros.
             </p>
           </section>
         </div>

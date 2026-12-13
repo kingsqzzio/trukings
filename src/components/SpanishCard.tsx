@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
-import { getCardSpecialTag } from '../shared/trucoEngine';
+import React, { useEffect, useState } from 'react';
 import type { Card, Suit } from '../shared/trucoTypes';
+import { type DeckStyle, useDeckStyle } from '../utils/deckTheme';
 
 interface SpanishCardProps {
   card?: Card;
   vira?: Card | null;
   faceDown?: boolean;
-  size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xxs' | 'xs' | 'sm' | 'play' | 'md' | 'lg';
+  deckStyle?: DeckStyle;
   clickable?: boolean;
   disabled?: boolean;
   selected?: boolean;
@@ -16,11 +17,25 @@ interface SpanishCardProps {
 }
 
 const CARD_BACK_URL = '/trukings/src/assets/images/spanish_card_back_1796098079303.jpg';
+const WIKIMEDIA_SPRITE_URL = '/trukings/decks/wikimedia/baraja.svg';
+const WIKIMEDIA_W = 2496;
+const WIKIMEDIA_H = 1595.0004;
+const WIKIMEDIA_CARD_W = 207;
+const WIKIMEDIA_CELL_W = 208;
+const WIKIMEDIA_CELL_H = 319;
+
+const WIKIMEDIA_SUIT_ROW: Record<Suit, number> = {
+  oros: 0,
+  copas: 1,
+  espadas: 2,
+  bastos: 3,
+};
 
 const SIZE_CLASSES = {
   xxs: 'w-8 h-12 sm:w-9 sm:h-13.5 rounded',
   xs: 'w-13 h-19.5 sm:w-14 sm:h-21 rounded-md',
   sm: 'w-16 h-24 sm:w-18 sm:h-27 rounded-lg',
+  play: 'w-20 h-30 sm:w-22 sm:h-33 rounded-xl',
   md: 'w-22 h-33 sm:w-24 sm:h-36 rounded-xl',
   lg: 'w-24 h-36 sm:w-28 sm:h-42 rounded-xl',
 };
@@ -87,11 +102,29 @@ function SuitGlyph({ suit, className = 'w-6 h-6' }: { suit: Suit; className?: st
   );
 }
 
+function getWikimediaSpriteStyle(col: number, row: number): React.CSSProperties {
+  const xOffset = col * WIKIMEDIA_CELL_W + 0.5;
+  const yOffset = row * WIKIMEDIA_CELL_H + 2;
+  return {
+    width: `${(WIKIMEDIA_W / WIKIMEDIA_CARD_W) * 100}%`,
+    height: 'auto',
+    aspectRatio: `${WIKIMEDIA_W} / ${WIKIMEDIA_H}`,
+    maxWidth: 'none',
+    transform: `translate(${-(xOffset / WIKIMEDIA_W) * 100}%, ${-(yOffset / WIKIMEDIA_H) * 100}%)`,
+  };
+}
+
+function getCardImageSrc(card: Card, deck: DeckStyle): string {
+  if (deck === 'github') return `/trukings/decks/github/${card.rank}_${card.suit}.svg`;
+  if (deck === 'foto') return `/trukings/decks/foto/${card.rank}_${card.suit}.jpg`;
+  return `/trukings/cards/${card.rank}_${card.suit}.png`;
+}
+
 export const SpanishCard: React.FC<SpanishCardProps> = ({
   card,
-  vira = null,
   faceDown = false,
   size = 'md',
+  deckStyle,
   clickable = false,
   disabled = false,
   selected = false,
@@ -99,8 +132,15 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
   onClick,
   className = '',
 }) => {
+  const [globalDeck] = useDeckStyle();
+  const activeDeck = deckStyle ?? globalDeck;
   const [backImgFailed, setBackImgFailed] = useState(false);
   const [frontImgFailed, setFrontImgFailed] = useState(false);
+
+  useEffect(() => {
+    setFrontImgFailed(false);
+    setBackImgFailed(false);
+  }, [activeDeck, card?.id]);
 
   const baseDims = SIZE_CLASSES[size];
 
@@ -110,13 +150,25 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
         className={`relative select-none overflow-hidden border border-[#C9A86A]/55 bg-[#5F1219] shadow-lg transition-transform duration-150 ${baseDims} ${className}`}
       >
         {!backImgFailed ? (
-          <img
-            src={CARD_BACK_URL}
-            alt="Reverso de carta española"
-            referrerPolicy="no-referrer"
-            onError={() => setBackImgFailed(true)}
-            className="h-full w-full scale-[1.14] object-cover"
-          />
+          activeDeck === 'wikimedia' ? (
+            <img
+              src={WIKIMEDIA_SPRITE_URL}
+              alt="Reverso de carta española"
+              referrerPolicy="no-referrer"
+              onError={() => setBackImgFailed(true)}
+              draggable={false}
+              className="pointer-events-none absolute top-0 left-0 select-none"
+              style={getWikimediaSpriteStyle(1, 4)}
+            />
+          ) : (
+            <img
+              src={CARD_BACK_URL}
+              alt="Reverso de carta española"
+              referrerPolicy="no-referrer"
+              onError={() => setBackImgFailed(true)}
+              className="h-full w-full scale-[1.14] object-cover"
+            />
+          )
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-[#5F1219] p-1">
             <div className="h-full w-full rounded border border-[#D4A843]/60 bg-[radial-gradient(circle_at_center,#7E1A23_0%,#470C12_100%)]" />
@@ -127,35 +179,43 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
   }
 
   const palette = SUIT_COLORS[card.suit];
-  const specialTag = getCardSpecialTag(card, vira);
-  const isTopTrump = specialTag === 'Perico' || specialTag === 'Perica';
-  const fournierSrc = `/trukings/cards/${card.rank}_${card.suit}.png`;
+  const cardImgSrc = getCardImageSrc(card, activeDeck);
 
   return (
     <button
       type="button"
       disabled={!clickable || disabled}
       onClick={clickable && !disabled ? onClick : undefined}
-      aria-label={`${card.rank} de ${card.suit}${specialTag ? ` (${specialTag})` : ''}`}
-      className={`group relative overflow-hidden bg-white text-left shadow-xl transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5C542] ${baseDims} ${
-        isTopTrump
-          ? 'ring-2 ring-[#F5C542]'
-          : 'border border-[#D8CEBA]'
-      } ${
+      aria-label={`${card.rank} de ${card.suit}`}
+      className={`group relative overflow-hidden bg-white text-left shadow-xl transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5C542] ${baseDims} border border-[#D8CEBA] ${
         clickable && !disabled
           ? 'cursor-pointer hover:-translate-y-2 hover:shadow-2xl active:translate-y-0'
           : 'cursor-default'
       } ${disabled ? 'opacity-65' : ''} ${selected ? '-translate-y-2.5 ring-2 ring-[#10B981]' : ''} ${className}`}
     >
       {!frontImgFailed ? (
-        <img
-          src={fournierSrc}
-          alt={`${card.rank} de ${card.suit} Heraclio Fournier`}
-          referrerPolicy="no-referrer"
-          onError={() => setFrontImgFailed(true)}
-          draggable={false}
-          className="h-full w-full object-cover select-none"
-        />
+        activeDeck === 'wikimedia' ? (
+          <img
+            src={WIKIMEDIA_SPRITE_URL}
+            alt={`${card.rank} de ${card.suit}`}
+            referrerPolicy="no-referrer"
+            onError={() => setFrontImgFailed(true)}
+            draggable={false}
+            className="pointer-events-none absolute top-0 left-0 select-none"
+            style={getWikimediaSpriteStyle(card.rank - 1, WIKIMEDIA_SUIT_ROW[card.suit])}
+          />
+        ) : (
+          <img
+            src={cardImgSrc}
+            alt={`${card.rank} de ${card.suit}`}
+            referrerPolicy="no-referrer"
+            onError={() => setFrontImgFailed(true)}
+            draggable={false}
+            className={`h-full w-full select-none ${
+              activeDeck === 'github' ? 'object-contain bg-white' : 'object-cover'
+            }`}
+          />
+        )
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-between bg-[#FCF9F2] p-1.5">
           <span className="font-display text-sm font-bold" style={{ color: palette.text }}>
@@ -166,13 +226,6 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
             {card.rank}
           </span>
         </div>
-      )}
-
-      {/* Perico / Perica badge */}
-      {isTopTrump && size !== 'xs' && size !== 'xxs' && (
-        <span className="pointer-events-none absolute top-1 right-1 rounded bg-[#0B2419]/95 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[#F5C542] uppercase shadow">
-          {specialTag}
-        </span>
       )}
 
       {/* Partner peek label */}

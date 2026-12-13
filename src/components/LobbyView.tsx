@@ -9,6 +9,7 @@ import {
   soundFx,
   type UserVoicePreference,
 } from '../utils/soundFx';
+import { DECK_OPTIONS, useDeckStyle } from '../utils/deckTheme';
 import { SpanishCard } from './SpanishCard';
 
 interface LobbyViewProps {
@@ -51,6 +52,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const [savingName, setSavingName] = useState(false);
   const [nameSaved, setNameSaved] = useState(false);
   const [voicePref, setVoicePref] = useState<UserVoicePreference>(() => getUserVoicePreference());
+  const [deckStyle, setDeckStyle] = useDeckStyle();
 
   useEffect(() => {
     setDisplayName(user.name);
@@ -422,24 +424,74 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 </div>
               </form>
 
-              {/* Showcase cards preview for chosen mode */}
-              <div className="flex flex-wrap items-center justify-between gap-6 rounded-xl bg-[#0C2419] p-4">
-                <div className="flex items-center gap-3">
+              {/* Deck Style Selector with Miniatures */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#E3ECE7]">Mazo de Cartas</span>
+                  <span className="text-[#9FB2A7]">
+                    {DECK_OPTIONS.find((d) => d.id === deckStyle)?.name}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {DECK_OPTIONS.map((opt) => {
+                    const active = deckStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDeckStyle(opt.id)}
+                        className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition-colors ${
+                          active
+                            ? 'border-[#D4A843] bg-[#163D2B] shadow-md'
+                            : 'border-white/10 bg-[#0B2016] hover:border-white/25 hover:bg-[#102A1E]'
+                        }`}
+                      >
+                        <SpanishCard
+                          card={{ id: '1_oros', suit: 'oros', rank: 1 }}
+                          deckStyle={opt.id}
+                          size="xxs"
+                          className="shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div
+                            className={`text-xs font-bold leading-tight truncate ${
+                              active ? 'text-[#F5C542]' : 'text-[#F7F4EC]'
+                            }`}
+                          >
+                            {opt.name}
+                          </div>
+                          <div className="mt-0.5 text-[10px] leading-tight text-[#9FB2A7] truncate">
+                            {opt.subtitle}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live Deck & Mode Preview */}
+              <div className="flex flex-wrap items-center justify-between gap-5 rounded-xl bg-[#0C2419] p-4">
+                <div className="flex items-center gap-2.5">
                   <SpanishCard
                     card={{ id: '11_espadas', suit: 'espadas', rank: 11 }}
                     vira={{ id: '4_espadas', suit: 'espadas', rank: 4 }}
+                    deckStyle={deckStyle}
                     size="sm"
                   />
                   <SpanishCard
                     card={{ id: '10_espadas', suit: 'espadas', rank: 10 }}
                     vira={{ id: '4_espadas', suit: 'espadas', rank: 4 }}
+                    deckStyle={deckStyle}
                     size="sm"
                   />
                   <SpanishCard
                     card={{ id: '1_espadas', suit: 'espadas', rank: 1 }}
                     vira={{ id: '4_espadas', suit: 'espadas', rank: 4 }}
+                    deckStyle={deckStyle}
                     size="sm"
                   />
+                  <SpanishCard faceDown deckStyle={deckStyle} size="sm" />
                 </div>
                 <div className="text-xs leading-relaxed text-[#CBD8D1] max-w-xs">
                   {selectedMode === '2v2' ? (

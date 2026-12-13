@@ -53,9 +53,8 @@ interface GameTableProps {
 const TABLE_FELT_BG = '/trukings/src/assets/images/table_felt_surface_1796098079048.jpg';
 
 /**
- * Renders La Vira face-up with the remainder of the deck placed on top, crossed at an angle,
- * exposing half of the Vira card so its rank and suit are clearly visible (including figures 10/11/12).
- * Placed to the right of whoever is dealing (dealerSeat), indicating Mano.
+ * Renders La Vira face-up clearly separated from the remainder of the dealing deck ("el mazo"),
+ * so its rank and suit are completely unobstructed. Placed to the right of the dealer.
  */
 function DealerDeckWithVira({
   vira,
@@ -70,23 +69,26 @@ function DealerDeckWithVira({
 
   return (
     <div
-      className={`relative inline-block select-none shrink-0 ${className}`}
+      className={`relative inline-flex items-center select-none shrink-0 ${
+        size === 'xs' ? 'gap-2.5' : 'gap-3.5 sm:gap-4'
+      } ${className}`}
       title="La Vira a la derecha del repartidor (Mano a su derecha)"
     >
-      <div className="relative shadow-lg rounded-lg overflow-visible">
-        <SpanishCard card={vira} vira={vira} size={size} />
+      <div className="flex flex-col items-center gap-0.5">
+        <div className="rounded-lg shadow-xl ring-1 ring-[#F5C542]/50">
+          <SpanishCard card={vira} vira={vira} size={size} />
+        </div>
+        <span className="text-[9px] font-bold leading-none text-[#F5C542]">Vira</span>
       </div>
 
-      <div
-        className="pointer-events-none absolute inset-0 z-20"
-        style={{
-          transform:
-            size === 'xs'
-              ? 'rotate(24deg) translate(13px, -2px)'
-              : 'rotate(24deg) translate(20px, -4px)',
-        }}
-      >
-        <SpanishCard faceDown size={size} className="shadow-2xl ring-1 ring-black/40" />
+      <div className="flex flex-col items-center gap-0.5">
+        <div className="relative">
+          <SpanishCard faceDown size={size} className="translate-x-0.5 translate-y-0.5 opacity-80" />
+          <div className="absolute inset-0 rotate-[9deg]">
+            <SpanishCard faceDown size={size} className="shadow-2xl ring-1 ring-black/40" />
+          </div>
+        </div>
+        <span className="text-[9px] font-medium leading-none text-[#BAC8C0]">Mazo</span>
       </div>
     </div>
   );
@@ -191,11 +193,23 @@ export const GameTable: React.FC<GameTableProps> = ({
   const is2v2 = state.mode === '2v2';
   const partnerIdx = getPartnerSeat(mySeatIdx, state.seats.length);
 
+  const partnerSeatObj = partnerIdx !== null ? state.seats[partnerIdx] : null;
+
   // Counter-clockwise seating ("sentido anti-reloj"):
   // Bottom (mySeatIdx) -> Right (+1) -> Top (+2) -> Left (+3)
   const topSeatIdx = is2v2 ? (mySeatIdx + 2) % 4 : (mySeatIdx + 1) % 2;
   const rightSeatIdx = is2v2 ? (mySeatIdx + 1) % 4 : null;
   const leftSeatIdx = is2v2 ? (mySeatIdx + 3) % 4 : null;
+
+  const togglePartnerMenu = (force?: boolean) => {
+    setPartnerMenuOpen((prev) => {
+      const next = typeof force === 'boolean' ? force : !prev;
+      if (next !== prev && is2v2 && state.phase === 'PLAYING' && partnerSeatObj?.isBot) {
+        onSendAction({ type: 'hold_partner', hold: next });
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     setEnvidoModalOpen(false);
@@ -204,7 +218,6 @@ export const GameTable: React.FC<GameTableProps> = ({
     setRaiseCustomEnvidoOpen(false);
     setRaiseCustomFlorOpen(false);
     setSelectedCardId(null);
-    setPartnerMenuOpen(false);
   }, [
     state.handNumber,
     state.pendingEnvido?.currentStake,
@@ -212,6 +225,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     state.turnSeat,
     state.bazaIndex,
   ]);
+
+  useEffect(() => {
+    setPartnerMenuOpen(false);
+  }, [state.handNumber, state.phase]);
 
   // Track bubble arrival with client clock to prevent device-vs-server clock skew from hiding replies
   useEffect(() => {
@@ -290,15 +307,15 @@ export const GameTable: React.FC<GameTableProps> = ({
     Boolean(state.acceptedFlor) ||
     state.seats.some((s) => s.florState === 'sung_entrada' || s.florState === 'sung_ley');
 
-  const mustSingFlorPie =
-    isMyTurn &&
-    state.bazaIndex === 0 &&
-    isPie &&
-    Boolean(mySeat?.hasFlor) &&
-    mySeat?.florState === 'available';
-
-  const mustSingFlorLey =
-    isMyTurn && state.bazaIndex === 1 && mySeat?.florState === 'hidden_for_ley';
+  const canSingFlorLey =
+    state.phase === 'PLAYING' &&
+    state.bazaIndex === 1 &&
+    state.turnSeat === mySeatIdx &&
+    mySeat?.playedCards.length === 1 &&
+    mySeat?.florState === 'hidden_for_ley' &&
+    !state.pendingEnvido &&
+    !state.pendingFlor &&
+    !state.pendingTruco;
 
   const canCallEnvidoBase =
     state.phase === 'PLAYING' &&
@@ -388,10 +405,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           {isPartner && state.phase === 'PLAYING' && !s.folded && !mySeat?.folded ? (
             <button
               type="button"
-              onClick={() => setPartnerMenuOpen((v) => !v)}
-              title="Tocar para consultar o enviar señas a tu compañero"
+              onClick={() => togglePartnerMenu()}
+              title="Tocar para pausar a tu compañero y enviar señas o consultas"
               className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] sm:text-xs cursor-pointer transition-colors ${
-                partnerMenuOpen
+                partnerMenuOpen || state.partnerHoldTeams?.[myTeam]
                   ? 'border-[#38BDF8] bg-[#0E2A38] text-[#E0F2FE]'
                   : isActiveTurn
                     ? 'border-[#F5C542] bg-[#213E2C] text-[#F5C542] hover:bg-[#2A4E38]'
@@ -432,17 +449,22 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {/* Partner Signals & Queries Popover anchored to Partner's Icon/Name */}
           {isPartner && partnerMenuOpen && state.phase === 'PLAYING' && !mySeat?.folded && (
-            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-50 w-56 rounded-xl border border-[#38BDF8]/55 bg-[#0B232E]/98 p-2.5 shadow-2xl space-y-2">
+            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-50 w-64 rounded-xl border border-[#38BDF8]/55 bg-[#0B232E]/98 p-2.5 shadow-2xl space-y-2">
               <div className="flex items-center justify-between border-b border-white/10 pb-1 text-[10px] font-semibold text-[#BAE6FD]">
                 <span>Señales a {s.name}</span>
                 <button
                   type="button"
-                  onClick={() => setPartnerMenuOpen(false)}
+                  onClick={() => togglePartnerMenu(false)}
                   className="rounded px-1 text-[#CBD8D1] hover:text-white"
                 >
                   ✕
                 </button>
               </div>
+              {s.isBot && (
+                <div className="rounded bg-[#0E2E3E]/90 px-2 py-0.5 text-center text-[10px] font-medium text-[#7DD3FC]">
+                  En espera hasta recibir tu seña
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-1.5">
                 <button
@@ -495,7 +517,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       : 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
                   }`}
                 >
-                  Juega pequeño
+                  Juega bajo
                 </button>
                 <button
                   type="button"
@@ -525,6 +547,40 @@ export const GameTable: React.FC<GameTableProps> = ({
                 >
                   Juega pasando
                 </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-1.5">
+                {(
+                  [
+                    ['pega_truco', state.pendingTruco ? 'Sube Truco' : 'Pega Truco'],
+                    ['pega_truco_alto', 'Truco y Alto'],
+                    ['pega_truco_pequeno', 'Truco y Bajo'],
+                    ['pega_truco_pasa', 'Truco y Pasa'],
+                  ] as const
+                ).map(([dir, label]) => {
+                  const trucoBlocked =
+                    state.trucoLevel >= 4 ||
+                    Boolean(state.pendingTruco && state.pendingTruco.awaitingTeam !== myTeam) ||
+                    (!state.pendingTruco && state.trucoLevel > 0 && state.trucoOwnerTeam !== myTeam);
+                  return (
+                    <button
+                      key={dir}
+                      type="button"
+                      disabled={trucoBlocked}
+                      onClick={() => {
+                        onSendAction({ type: 'send_directive', directive: dir });
+                        setPartnerMenuOpen(false);
+                      }}
+                      className={`rounded-md border px-2 py-1.5 text-[11px] font-bold disabled:opacity-35 ${
+                        state.teamDirectives[myTeam] === dir
+                          ? 'border-[#F5C542] bg-[#4D3710] text-[#FDE68A]'
+                          : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -571,27 +627,37 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   /**
    * Renders a player's persistent played-card stack directly in front of their seat.
-   * Uses larger 'sm' cards whenever vertical budget allows so played cards are clear on phones.
+   * Uses larger 'play' cards on desktop and tall mobile viewports for clear visibility.
    */
   const renderPlayedStack = (seatIdx: number, compact = false) => {
     const s = state.seats[seatIdx];
     if (!s) return null;
     const isSelf = seatIdx === mySeatIdx;
-    const useXs = isCompactHeight || (isCompactTable && !isTallMobilePortrait) || (compact && isCompactHeight);
-    const stepY = useXs ? 13 : 15;
-    const stepX = state.phase === 'HAND_REVIEW' ? (useXs ? 10 : 14) : useXs ? 3 : 4;
+    const useXs = isCompactHeight || (compact && isCompactHeight);
+    const usePlayLg = !useXs && (!isCompactTable || isTallMobilePortrait);
+    const cardSize = useXs ? 'xs' : usePlayLg ? 'play' : 'sm';
+    const stepY = useXs ? 12 : 14;
+    const stepX = state.phase === 'HAND_REVIEW' ? (useXs ? 10 : usePlayLg ? 14 : 12) : useXs ? 3 : 5;
 
     return (
       <div className="flex flex-col items-center">
         <div
           className={`relative flex items-start justify-center ${
-            useXs ? 'h-[104px] w-[60px]' : 'h-[126px] w-[72px]'
+            useXs
+              ? 'h-[104px] w-[60px]'
+              : usePlayLg
+                ? 'h-[148px] w-[96px] sm:h-[162px] sm:w-[108px]'
+                : 'h-[126px] w-[72px]'
           }`}
         >
           {s.playedCards.length === 0 ? (
             <div
               className={`mt-1 flex items-center justify-center rounded-md border border-dashed border-white/15 bg-black/15 text-[10px] text-[#9FB2A7]/65 ${
-                useXs ? 'h-[78px] w-[52px]' : 'h-[96px] w-[64px]'
+                useXs
+                  ? 'h-[78px] w-[52px]'
+                  : usePlayLg
+                    ? 'h-[120px] w-[80px] sm:h-[132px] sm:w-[88px]'
+                    : 'h-[96px] w-[64px]'
               }`}
             >
               <span className="max-w-[90%] truncate px-0.5">{s.name.split(' ')[0]}</span>
@@ -620,7 +686,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     card={pc.card}
                     vira={state.vira}
                     faceDown={Boolean(pc.faceDown)}
-                    size={useXs ? 'xs' : 'sm'}
+                    size={cardSize}
                   />
                 </div>
               );
@@ -678,12 +744,9 @@ export const GameTable: React.FC<GameTableProps> = ({
       ? state.pendingTruco
       : null;
 
-  const partnerSeatObj = partnerIdx !== null ? state.seats[partnerIdx] : null;
   const myPlayedCardBlocked =
     !isMyTurn ||
-    Boolean(state.pendingEnvido || state.pendingFlor || state.pendingTruco) ||
-    mustSingFlorPie ||
-    mustSingFlorLey;
+    Boolean(state.pendingEnvido || state.pendingFlor || state.pendingTruco);
 
   const partnerAnswerStandalone =
     partnerAnswerForMe &&
@@ -699,8 +762,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       pendingFlorForMe ||
       pendingEnvidoForMe ||
       pendingTrucoForMe ||
-      mustSingFlorPie ||
-      mustSingFlorLey ||
       (selectedCardId && !myPlayedCardBlocked)
   );
 
@@ -725,10 +786,17 @@ export const GameTable: React.FC<GameTableProps> = ({
       {mySeat && (
         <span className="font-mono-tabular text-[#A7F3D0]">· Env: {mySeat.envidoPoints}</span>
       )}
-      {mySeat?.hasFlor && (
-        <span className="font-semibold text-[#F5C542]">
-          · Flor ({mySeat.florPoints})
-          {mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''}
+      {(mySeat?.hasFlor || mySeat?.florState === 'burned') && (
+        <span
+          className={`font-semibold ${
+            mySeat.florState === 'burned' ? 'text-[#FCA5A5]' : 'text-[#F5C542]'
+          }`}
+        >
+          {mySeat.florState === 'burned'
+            ? '· Flor quemada'
+            : `· Flor (${mySeat.florPoints})${
+                mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''
+              }`}
         </span>
       )}
       {is2v2 && mySeat?.peekedPartnerCard && (
@@ -814,7 +882,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           }}
           title={
             isPie
-              ? 'El Pie nunca puede salir A Ley; si tienes Flor debes cantarla'
+              ? 'Disponible antes del Pie'
               : oppDeclaredALey
                 ? 'Responder Más a Ley (con o sin Flor)'
                 : 'Salir A Ley (no requiere tener Flor; puedes jugar Truco y Envido igual)'
@@ -845,15 +913,27 @@ export const GameTable: React.FC<GameTableProps> = ({
 
         <button
           type="button"
-          disabled={!canSingFlorEntrada || Boolean(pendingEnvidoForMe)}
+          disabled={(!canSingFlorEntrada || Boolean(pendingEnvidoForMe)) && !canSingFlorLey}
           onClick={() => {
-            setFlorEnvidoAmt(2);
-            setFlorModalOpen(true);
+            if (canSingFlorLey) {
+              onSendAction({ type: 'sing_flor_ley' });
+            } else {
+              setFlorEnvidoAmt(2);
+              setFlorModalOpen(true);
+            }
           }}
-          title={mySeat?.hasFlor ? 'Cantar Flor o envidar tu Flor' : 'Requiere tener Flor'}
-          className="rounded-lg bg-[#F59E0B] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1204] hover:bg-[#FBBF24] disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+          title={
+            canSingFlorLey
+              ? 'Cantar tu Flor guardada A Ley antes de jugar tu 2.ª carta'
+              : mySeat?.hasFlor
+                ? 'Cantar Flor o envidar tu Flor'
+                : 'Requiere tener Flor'
+          }
+          className={`rounded-lg bg-[#F59E0B] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1204] hover:bg-[#FBBF24] disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap ${
+            canSingFlorLey ? 'ring-2 ring-[#FDE68A]' : ''
+          }`}
         >
-          Flor
+          {canSingFlorLey ? '¡Flor! (A Ley)' : 'Flor'}
         </button>
 
         {state.phase === 'PLAYING' &&
@@ -893,14 +973,38 @@ export const GameTable: React.FC<GameTableProps> = ({
                 onClick={() => onSendAction({ type: 'answer_query', answer: 'Ven' })}
                 className="rounded-lg bg-[#10B981] px-3 py-1.5 text-[11px] font-bold text-[#052318] hover:bg-[#34D399] whitespace-nowrap"
               >
-                Ven (Más pequeña)
+                Ven
               </button>
               <button
                 type="button"
                 onClick={() => onSendAction({ type: 'answer_query', answer: 'No vengas' })}
                 className="rounded-lg bg-[#D4A843] px-3 py-1.5 text-[11px] font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
               >
-                No vengas (Alta ≥ 2)
+                No vengas
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'Juega la mayor' })}
+                className="rounded-lg bg-[#0284C7] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0EA5E9] whitespace-nowrap"
+              >
+                Juega la mayor
+              </button>
+            </>
+          ) : queryForMe.type === 'vengo_fallback' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'Juega la mayor' })}
+                className="rounded-lg bg-[#10B981] px-3 py-1.5 text-[11px] font-bold text-[#052318] hover:bg-[#34D399] whitespace-nowrap"
+              >
+                Juega la mayor
+              </button>
+              <button
+                type="button"
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'Juega pasando' })}
+                className="rounded-lg bg-[#D4A843] px-3 py-1.5 text-[11px] font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
+              >
+                {state.bazaIndex === 0 ? 'Juega la menor' : 'Juega pasando'}
               </button>
             </>
           ) : queryForMe.type === 'juego' ? (
@@ -913,6 +1017,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                     className="rounded-lg bg-[#D4A843] px-2.5 py-1 text-[11px] font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
                   >
                     ¡Auméntale!
+                  </button>
+                )}
+              {!state.pendingTruco &&
+                state.trucoLevel < 4 &&
+                (state.trucoLevel === 0 || state.trucoOwnerTeam === myTeam) && (
+                  <button
+                    type="button"
+                    onClick={() => onSendAction({ type: 'answer_query', answer: '¡Auméntale!' })}
+                    className="rounded-lg bg-[#D4A843] px-2.5 py-1 text-[11px] font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
+                  >
+                    ¡Pega Truco!
                   </button>
                 )}
               {(['¡Vente / Voy!', 'Tengo algo', 'Tengo poco', 'No tengo nada'] as JuegoQueryAnswer[]).map((ans) => (
@@ -989,11 +1104,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             <span className="text-[11px] sm:text-xs font-semibold text-[#FDE68A]">
               {state.seats[pendingFlorForMe.calledBySeat]?.name} cantó{' '}
               {pendingFlorForMe.level === 3 || pendingFlorForMe.isFalta
-                ? `Contraflor al Resto (${faltaPts} pts)`
+                ? `Con Flor Quiero y al Resto (${faltaPts} pts)`
                 : pendingFlorForMe.level === 2
-                  ? `Contraflor (${pendingFlorForMe.currentStake} pts)`
+                  ? `Con Flor Quiero y Envido (${pendingFlorForMe.currentStake} pts)`
                   : pendingFlorForMe.extraEnvidoStake
-                    ? `Con Flor Envido (${pendingFlorForMe.currentStake} pts)`
+                    ? `Tengo Flor y la mía envidada (${pendingFlorForMe.currentStake} pts)`
                     : '¡Flor!'}
             </span>
             <button
@@ -1019,25 +1134,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                   onClick={() => onSendAction({ type: 'raise_flor_envido', addAmount: 2 })}
                   className="rounded-lg bg-[#F59E0B] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#1F1204] hover:bg-[#FBBF24] whitespace-nowrap"
                 >
-                  Con Flor Envido (+2)
+                  Con Flor Quiero y Envido (+2)
                 </button>
                 <button
                   type="button"
                   onClick={() => setRaiseCustomFlorOpen((v) => !v)}
                   className="rounded-lg border border-[#D4A843]/60 bg-[#3B2A0C] px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#FDE68A] hover:bg-[#4D3710] whitespace-nowrap"
                 >
-                  Con Flor y X más
+                  Con Flor Quiero y X más
                 </button>
               </>
-            )}
-            {mySeat?.hasFlor && pendingFlorForMe.level < 2 && !pendingFlorForMe.isFalta && (
-              <button
-                type="button"
-                onClick={() => onSendAction({ type: 'raise_flor', level: 2 })}
-                className="rounded-lg bg-[#D4A843] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
-              >
-                Contraflor (6)
-              </button>
             )}
             {mySeat?.hasFlor && pendingFlorForMe.level < 3 && !pendingFlorForMe.isFalta && (
               <button
@@ -1045,7 +1151,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 onClick={() => onSendAction({ type: 'raise_flor', level: 3 })}
                 className="rounded-lg bg-[#EF4444] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-white hover:bg-[#F87171] whitespace-nowrap"
               >
-                Contraflor al Resto ({faltaPts})
+                Con Flor Quiero y al Resto ({faltaPts})
               </button>
             )}
           </div>
@@ -1095,7 +1201,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   }}
                   className="rounded bg-[#EF4444] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#F87171]"
                 >
-                  Falta ({faltaPts})
+                  Al Resto ({faltaPts})
                 </button>
                 <button
                   type="button"
@@ -1105,7 +1211,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   }}
                   className="rounded bg-[#10B981] px-3 py-1 text-xs font-bold text-[#052318] hover:bg-[#34D399]"
                 >
-                  Con Flor y {raiseCustomFlorAmt} más
+                  Con Flor Quiero y {raiseCustomFlorAmt} más
                 </button>
               </div>
             </div>
@@ -1128,20 +1234,10 @@ export const GameTable: React.FC<GameTableProps> = ({
             </button>
             <button
               type="button"
-              disabled={Boolean(isPie && mySeat?.hasFlor && mySeat.florState === 'available')}
-              title={
-                isPie && mySeat?.hasFlor && mySeat.florState === 'available'
-                  ? 'El Pie nunca puede salir A Ley; debes cantar ¡Flor!'
-                  : undefined
-              }
               onClick={() => onSendAction({ type: 'decline_envido' })}
-              className="rounded-lg border border-white/20 bg-[#1B2B23] px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#E3ECE7] hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+              className="rounded-lg border border-white/20 bg-[#1B2B23] px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap"
             >
-              {mySeat?.hasFlor
-                ? isPie
-                  ? 'Pie no va A Ley'
-                  : 'No quiero (A Ley)'
-                : 'No quiero'}
+              {!isPie && mySeat?.hasFlor ? 'No quiero (A Ley)' : 'No quiero'}
             </button>
             {canConsultPartnerEnvite && (
               <button
@@ -1331,39 +1427,6 @@ export const GameTable: React.FC<GameTableProps> = ({
               {partnerSeatObj?.name}: "{partnerAnswerForMe.answerText}"
             </div>
           )}
-        </div>
-      )}
-
-      {mustSingFlorPie && (
-        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#F5C542] bg-[#2D2009]/96 px-3 py-2 shadow-2xl">
-          <span className="text-[11px] sm:text-xs font-semibold text-[#FDE68A]">
-            Eres El Pie y tienes Flor: no puedes salir A Ley, debes cantar ¡Flor!.
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setFlorEnvidoAmt(2);
-              setFlorModalOpen(true);
-            }}
-            className="rounded-lg bg-[#F5C542] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#0B2419] hover:bg-[#FDE047] whitespace-nowrap"
-          >
-            Cantar ¡Flor!
-          </button>
-        </div>
-      )}
-
-      {mustSingFlorLey && (
-        <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#F5C542] bg-[#2D2009]/96 px-3 py-2 shadow-2xl">
-          <span className="text-[11px] sm:text-xs font-semibold text-[#FDE68A]">
-            Flor guardada de la 1.ª baza: canta ¡Flor! antes de jugar tu 2.ª carta.
-          </span>
-          <button
-            type="button"
-            onClick={() => onSendAction({ type: 'sing_flor_ley' })}
-            className="rounded-lg bg-[#F5C542] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#0B2419] hover:bg-[#FDE047] whitespace-nowrap"
-          >
-            Cantar ¡Flor!
-          </button>
         </div>
       )}
 
@@ -1804,7 +1867,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           }`}
         >
           {/* 1. TOP OPPONENT + FRONT STACK */}
-          <div className="flex items-center justify-center gap-2 sm:gap-5 shrink-0">
+          <div className="flex items-center justify-center gap-4 sm:gap-8 shrink-0">
             {state.dealerSeat === topSeatIdx && (
               <DealerDeckWithVira
                 vira={state.vira}
@@ -1837,7 +1900,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             {is2v2 && leftSeatIdx !== null ? (
               <div
                 className={`flex items-center justify-center ${
-                  isMobilePortrait ? 'flex-col gap-1' : 'flex-row gap-2 sm:gap-3'
+                  isMobilePortrait ? 'flex-col gap-1.5' : 'flex-row gap-3 sm:gap-5'
                 }`}
               >
                 {!isMobilePortrait && state.dealerSeat === leftSeatIdx && (
@@ -1846,7 +1909,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 {renderOpponentSeat(leftSeatIdx, 'left')}
                 {renderPlayedStack(leftSeatIdx, !isTallMobilePortrait)}
                 {isMobilePortrait && state.dealerSeat === leftSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" />
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="mt-0.5" />
                 )}
               </div>
             ) : (
@@ -1864,11 +1927,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             {is2v2 && rightSeatIdx !== null ? (
               <div
                 className={`flex items-center justify-center ${
-                  isMobilePortrait ? 'flex-col gap-1' : 'flex-row gap-2 sm:gap-3'
+                  isMobilePortrait ? 'flex-col gap-1.5' : 'flex-row gap-3 sm:gap-5'
                 }`}
               >
                 {isMobilePortrait && state.dealerSeat === rightSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" />
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="mb-0.5" />
                 )}
                 {!isMobilePortrait && renderPlayedStack(rightSeatIdx, !isTallMobilePortrait)}
                 {renderOpponentSeat(rightSeatIdx, 'right')}
@@ -1929,7 +1992,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             ) : (
               /* PORTRAIT MOBILE & DESKTOP TRAY: Your Played Stack above Hand + Action Tray */
               <>
-                <div className="flex items-center justify-center gap-3 sm:gap-5">
+                <div className="flex items-center justify-center gap-5 sm:gap-10">
                   {renderPlayedStack(mySeatIdx, isCompactTable && !isTallMobilePortrait)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira
@@ -2257,9 +2320,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {oppDeclaredALey && !isPie ? 'Cantar ¡Flor! o Responder a Ley' : 'Cantar ¡Flor!'}
                 </h3>
                 <p className="text-[11px] sm:text-xs text-[#CBD8D1]">
-                  {isPie
-                    ? 'Como Pie, debes cantar tu Flor de entrada (puedes envidarla si el rival también tiene Flor).'
-                    : 'Canta tu Flor, envida tu Flor o responde Más a Ley al rival.'}
+                  {oppDeclaredALey && !isPie
+                    ? 'Canta tu Flor, envida tu Flor o responde Más a Ley al rival.'
+                    : 'Canta tu Flor o envida tu Flor si otro jugador también tiene.'}
                 </p>
               </div>
               <button
