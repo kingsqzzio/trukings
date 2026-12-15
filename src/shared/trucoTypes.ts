@@ -31,6 +31,7 @@ export type JuegoQueryAnswer =
   | 'No vengas'
   | 'Juega la mayor'
   | 'Juega pasando'
+  | 'Aún no pegues Truco'
   | 'No vayas'
   | 'No tengo nada';
 
@@ -42,6 +43,7 @@ export type EnvidoQueryAnswer =
   | 'Envido Medio'
   | 'Envite Bajo'
   | 'Envido Bajo'
+  | 'Aún no envides'
   | 'No vayas'
   | 'Nada / No ligo';
 
@@ -112,7 +114,18 @@ export type PartnerDirective =
   | 'pega_truco'
   | 'pega_truco_alto'
   | 'pega_truco_pequeno'
-  | 'pega_truco_pasa';
+  | 'pega_truco_pasa'
+  | 'no_truco'
+  | 'no_envido';
+
+export interface PendingPrivo {
+  kind: 'flor' | 'envido';
+  calledBySeat: number;
+  calledByTeam: TeamId;
+  awaitingTeam: TeamId;
+  enviteDeclared?: number;
+  obligado?: boolean;
+}
 
 
 export interface PlayedCard {
@@ -241,6 +254,7 @@ export interface TrucoGameState {
   trucoLevel: TrucoLevel;
   trucoOwnerTeam: TeamId | null; // team that holds "el quiero" (can raise next)
   pendingTruco: PendingTruco | null;
+  pendingPrivo: PendingPrivo | null;
 
   // Queries & directives
   activeQuery: TableQuery | null;
@@ -306,5 +320,8 @@ export type PlayerAction =
   | { type: 'ask_query'; queryType: QueryType }
   | { type: 'answer_query'; answer: JuegoQueryAnswer | EnvidoQueryAnswer }
   | { type: 'send_directive'; directive: PartnerDirective }
-  | { type: 'hold_partner'; hold: boolean };
+  | { type: 'hold_partner'; hold: boolean }
+  | { type: 'pedir_privo_flor' }
+  | { type: 'pedir_privo_envido'; enviteAmount?: number }
+  | { type: 'respond_privo'; response: 'privo_truco' | 'no_flor' | 'son_buenas' };
 

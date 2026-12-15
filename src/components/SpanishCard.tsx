@@ -180,19 +180,10 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
 
   const palette = SUIT_COLORS[card.suit];
   const cardImgSrc = getCardImageSrc(card, activeDeck);
+  const isInteractive = clickable && Boolean(onClick);
 
-  return (
-    <button
-      type="button"
-      disabled={!clickable || disabled}
-      onClick={clickable && !disabled ? onClick : undefined}
-      aria-label={`${card.rank} de ${card.suit}`}
-      className={`group relative overflow-hidden bg-white text-left shadow-xl transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5C542] ${baseDims} border border-[#D8CEBA] ${
-        clickable && !disabled
-          ? 'cursor-pointer hover:-translate-y-2 hover:shadow-2xl active:translate-y-0'
-          : 'cursor-default'
-      } ${disabled ? 'opacity-65' : ''} ${selected ? '-translate-y-2.5 ring-2 ring-[#10B981]' : ''} ${className}`}
-    >
+  const innerContent = (
+    <>
       {!frontImgFailed ? (
         activeDeck === 'wikimedia' ? (
           <img
@@ -217,15 +208,13 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
           />
         )
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-between bg-[#FCF9F2] p-1.5">
-          <span className="font-display text-sm font-bold" style={{ color: palette.text }}>
-            {card.rank}
-          </span>
-          <SuitGlyph suit={card.suit} className="h-8 w-8" />
-          <span className="font-display text-sm font-bold rotate-180" style={{ color: palette.text }}>
-            {card.rank}
-          </span>
-        </div>
+        <img
+          src={`/trukings/decks/foto/${card.rank}_${card.suit}.jpg`}
+          alt={`${card.rank} de ${card.suit}`}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className="h-full w-full select-none object-cover"
+        />
       )}
 
       {/* Partner peek label */}
@@ -234,6 +223,36 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
           {peekLabel}
         </span>
       )}
-    </button>
+    </>
+  );
+
+  const containerClasses = `group relative overflow-hidden bg-white text-left shadow-xl transition-all duration-150 ${baseDims} border border-[#D8CEBA] ${
+    isInteractive
+      ? 'cursor-pointer hover:-translate-y-2 hover:shadow-2xl active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F5C542]'
+      : 'cursor-default'
+  } ${disabled ? 'opacity-65' : ''} ${selected ? '-translate-y-2.5 ring-2 ring-[#10B981]' : ''} ${className}`;
+
+  if (isInteractive) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={`${card.rank} de ${card.suit}`}
+        className={containerClasses}
+      >
+        {innerContent}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      role="img"
+      aria-label={`${card.rank} de ${card.suit}`}
+      className={containerClasses}
+    >
+      {innerContent}
+    </div>
   );
 };

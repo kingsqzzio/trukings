@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export type DeckStyle = 'wikimedia' | 'github' | 'foto' | 'classic';
+export type DeckStyle = 'wikimedia' | 'github' | 'foto';
 
 export interface DeckOption {
   id: DeckStyle;
@@ -10,9 +10,9 @@ export interface DeckOption {
 
 export const DECK_OPTIONS: DeckOption[] = [
   {
-    id: 'wikimedia',
-    name: 'Wikimedia SVG',
-    subtitle: 'Baraja vectorial nitida',
+    id: 'foto',
+    name: 'Fournier Foto HD',
+    subtitle: 'Baraja fisica Vitoria (Nítida)',
   },
   {
     id: 'github',
@@ -20,19 +20,14 @@ export const DECK_OPTIONS: DeckOption[] = [
     subtitle: 'Trazado SVG tradicional',
   },
   {
-    id: 'foto',
-    name: 'Fournier Foto HD',
-    subtitle: 'Baraja fisica Vitoria',
-  },
-  {
-    id: 'classic',
-    name: 'Fournier Clasico',
-    subtitle: 'Mazo original TruKings',
+    id: 'wikimedia',
+    name: 'Wikimedia SVG',
+    subtitle: 'Sprite vectorial',
   },
 ];
 
 const STORAGE_KEY = 'trukings_deck_style';
-const VALID_STYLES = new Set<DeckStyle>(['wikimedia', 'github', 'foto', 'classic']);
+const VALID_STYLES = new Set<DeckStyle>(['wikimedia', 'github', 'foto']);
 const listeners = new Set<(style: DeckStyle) => void>();
 
 export function getDeckStyle(): DeckStyle {
@@ -44,7 +39,7 @@ export function getDeckStyle(): DeckStyle {
   } catch {
     // Ignore storage access errors
   }
-  return 'wikimedia';
+  return 'foto';
 }
 
 export function setDeckStyle(style: DeckStyle): void {

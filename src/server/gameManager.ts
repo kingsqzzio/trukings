@@ -22,6 +22,7 @@ import type {
   HandResultSummary,
   JuegoQueryAnswer,
   KingsUser,
+  PendingPrivo,
   PlayedCard,
   PlayerAction,
   PlayerSeat,
@@ -44,6 +45,7 @@ import { getPartnerProfile, savePartnerProfile } from './profileStore.ts';
 interface InternalRoom {
   state: TrucoGameState;
   savedPendingTruco: TrucoGameState['pendingTruco'];
+  savedPendingPrivo: PendingPrivo | null;
   handPointsAwarded: Array<{ team: TeamId; label: string; points: number }>;
   telemetry: HandTelemetry;
   clients: Map<string, Set<WebSocket>>;
@@ -183,6 +185,7 @@ export function createRoom(
     trucoLevel: 0,
     trucoOwnerTeam: null,
     pendingTruco: null,
+    pendingPrivo: null,
     activeQuery: null,
     vengoResolvedBaza: -1,
     teamDirectives: [null, null],
@@ -199,6 +202,7 @@ export function createRoom(
   const room: InternalRoom = {
     state,
     savedPendingTruco: null,
+    savedPendingPrivo: null,
     handPointsAwarded: [],
     telemetry: createEmptyTelemetry(),
     clients: new Map(),
@@ -636,6 +640,7 @@ function startNewHand(room: InternalRoom) {
   state.trucoLevel = 0;
   state.trucoOwnerTeam = null;
   state.pendingTruco = null;
+  state.pendingPrivo = null;
   state.activeQuery = null;
   state.vengoResolvedBaza = -1;
   state.teamDirectives = [null, null];
@@ -646,6 +651,7 @@ function startNewHand(room: InternalRoom) {
   state.peekReadySeats = [];
 
   room.savedPendingTruco = null;
+  room.savedPendingPrivo = null;
   room.handPointsAwarded = [];
   room.telemetry = createEmptyTelemetry();
   room.queryWaitUntil = 0;
@@ -1203,6 +1209,23 @@ function scheduleBotIfNeeded(room: InternalRoom) {
   ) {
     actingBotSeat = state.activeQuery.toSeat;
   }
+  // 1.5. Pending Privo awaiting a team
+  else if (state.pendingPrivo) {
+    const teamSeats = state.seats.filter(
+      (s) => s.team === state.pendingPrivo!.awaitingTeam && !s.folded
+    );
+    const hasHuman = teamSeats.some((s) => !s.isBot);
+    if (!hasHuman) {
+      const bot = teamSeats.find((s) => s.isBot);
+      if (bot) actingBotSeat = bot.seat;
+    } else {
+      if (state.pendingPrivo.kind === 'flor') {
+        const botWithFlor = teamSeats.find((s) => s.isBot && s.hasFlor);
+        const humanHasFlor = teamSeats.some((s) => !s.isBot && s.hasFlor);
+        if (botWithFlor && !humanHasFlor) actingBotSeat = botWithFlor.seat;
+      }
+    }
+  }
   // 2. Pending Flor awaiting a team with a bot who actually has Flor
   else if (state.pendingFlor) {
     const teamSeats = state.seats.filter(
@@ -1660,6 +1683,8 @@ function applyActionInternal(
     else if (action.directive === 'pega_truco_alto') label = '¡Pega Truco y juega alto!';
     else if (action.directive === 'pega_truco_pequeno') label = '¡Pega Truco y juega bajo!';
     else if (action.directive === 'pega_truco_pasa') label = '¡Pega Truco y pasa!';
+    else if (action.directive === 'no_truco') label = 'Aún no pegues Truco';
+    else if (action.directive === 'no_envido') label = 'Aún no envides';
 
     addBubble(room, seatIdx, label, 'reply', seat.team, 'Seña al compañero');
     addLog(
@@ -1672,6 +1697,184 @@ function applyActionInternal(
     broadcastRoom(room);
     scheduleBotIfNeeded(room);
     return { ok: true };
+  }
+
+  // Privo de Flor (cuando un equipo lleva 21 o más puntos y tiene Flor)
+  if (action.type === 'pedir_privo_flor') {
+    if (state.bazaIndex !== 0 || seat.playedCards.length > 0) {
+      return { ok: false, error: 'El Privo se pide en primera baza antes de jugar carta' };
+    }
+    if (state.scores[seat.team] < 21) {
+      return { ok: false, error: 'El Privo de Flor requiere 21 o más puntos' };
+    }
+    const teamHasFlor = state.seats.some((s) => s.team === seat.team && !s.folded && s.hasFlor);
+    if (!teamHasFlor) {
+      return { ok: false, error: 'Tu equipo no tiene Flor para pedir Privo' };
+    }
+    if (state.pendingPrivo || state.pendingFlor || state.pendingEnvido || state.pendingTruco) {
+      return { ok: false, error: 'Hay una acción o canto pendiente' };
+    }
+
+    const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
+    state.pendingPrivo = {
+      kind: 'flor',
+      calledBySeat: seatIdx,
+      calledByTeam: seat.team,
+      awaitingTeam: oppTeam,
+    };
+    addBubble(room, seatIdx, '¡Pido Flor!', 'canto');
+    addLog(room, `${seat.name} pide Flor (Ley de Privo, ${state.scores[seat.team]} pts).`, seat.team);
+    broadcastRoom(room);
+    scheduleBotIfNeeded(room);
+    return { ok: true };
+  }
+
+  // Privo de Envite (cuando un equipo llega a 23 puntos, o 22 vs 23 cantando por obligado)
+  if (action.type === 'pedir_privo_envido') {
+    if (state.bazaIndex !== 0 || seat.playedCards.length > 0) {
+      return { ok: false, error: 'El Privo se pide en primera baza antes de jugar carta' };
+    }
+    const myScore = state.scores[seat.team];
+    const oppScore = state.scores[seat.team === 0 ? 1 : 0];
+    const isObligado = (myScore === 23 && oppScore === 22) || (myScore === 22 && oppScore === 23);
+    if (myScore < 23 && !isObligado) {
+      return { ok: false, error: 'El Privo de Envite requiere 23 puntos (o 22 vs 23 por obligado)' };
+    }
+    if (state.pendingPrivo || state.pendingFlor || state.pendingEnvido || state.pendingTruco) {
+      return { ok: false, error: 'Hay una acción o canto pendiente' };
+    }
+
+    const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
+    const teamSeats = state.seats.filter((s) => s.team === seat.team && !s.folded);
+    const declared =
+      typeof action.enviteAmount === 'number' && action.enviteAmount > 0
+        ? action.enviteAmount
+        : Math.max(...teamSeats.map((s) => s.envidoPoints));
+
+    state.pendingPrivo = {
+      kind: 'envido',
+      calledBySeat: seatIdx,
+      calledByTeam: seat.team,
+      awaitingTeam: oppTeam,
+      enviteDeclared: declared,
+      obligado: isObligado,
+    };
+    room.savedPendingPrivo = state.pendingPrivo;
+
+    const msg = `¡Pido Privo con ${declared}!`;
+    addBubble(room, seatIdx, msg, 'canto');
+    addLog(
+      room,
+      `${seat.name} pide Privo de Envite con ${declared} pts${isObligado ? ' (Cantando por Obligado)' : ''}.`,
+      seat.team
+    );
+    broadcastRoom(room);
+    scheduleBotIfNeeded(room);
+    return { ok: true };
+  }
+
+  // Responder a Privo (¡Privo y Truco!, No hay Flor, o Son buenas)
+  if (action.type === 'respond_privo') {
+    if (!state.pendingPrivo || state.pendingPrivo.awaitingTeam !== seat.team) {
+      return { ok: false, error: 'No hay Privo pendiente para tu equipo' };
+    }
+    const privo = state.pendingPrivo;
+    const oppTeam = privo.calledByTeam;
+
+    if (privo.kind === 'flor') {
+      if (action.response === 'no_flor') {
+        state.pendingPrivo = null;
+        addBubble(room, seatIdx, 'No hay Flor', 'canto');
+        addLog(
+          room,
+          `${seat.name}: "No hay Flor". Se paga la Flor a ${state.seats[privo.calledBySeat]?.name} (+3 pts).`,
+          seat.team
+        );
+        finishHand(room, oppTeam, 'Flor sin rival (Privo ganado)', 3);
+        return { ok: true };
+      }
+      if (action.response === 'privo_truco') {
+        state.pendingPrivo = null;
+        state.acceptedFlor = {
+          stake: 3,
+          isFalta: false,
+          calledByTeam: privo.calledByTeam,
+          acceptedByTeam: privo.awaitingTeam,
+          bothHaveFlor: true,
+        };
+        state.florResolved = true;
+
+        // Challenge with Truco
+        state.pendingTruco = {
+          calledBySeat: seatIdx,
+          calledByTeam: seat.team,
+          awaitingTeam: oppTeam,
+          responderSeat: privo.calledBySeat,
+          consultedByBot: false,
+          level: 1,
+          acceptStake: 3,
+          declineStake: 2,
+        };
+        addBubble(room, seatIdx, '¡Privo y Truco!', 'canto');
+        addLog(
+          room,
+          `${seat.name}: "¡Privo y Truco!" Ambas escuadras tienen Flor. Se disputa Truco y la mejor Flor al final.`,
+          seat.team
+        );
+        broadcastRoom(room);
+        scheduleBotIfNeeded(room);
+        return { ok: true };
+      }
+    }
+
+    if (privo.kind === 'envido') {
+      if (action.response === 'son_buenas') {
+        state.pendingPrivo = null;
+        room.savedPendingPrivo = null;
+        addBubble(room, seatIdx, 'Son buenas', 'canto');
+        addLog(
+          room,
+          `${seat.name}: "Son buenas". No privan el envite (+1 pt al que pidió Privo).`,
+          seat.team
+        );
+        finishHand(room, oppTeam, 'Privo Envite (Son buenas)', 1);
+        return { ok: true };
+      }
+      if (action.response === 'privo_truco') {
+        state.pendingPrivo = null;
+        // Envite is accepted at 2 pts, settled at hand end
+        state.acceptedEnvido = {
+          stake: 2,
+          isFalta: false,
+          calledByTeam: privo.calledByTeam,
+          acceptedByTeam: privo.awaitingTeam,
+        };
+        state.envidoResolved = true;
+
+        // Challenge with Truco
+        state.pendingTruco = {
+          calledBySeat: seatIdx,
+          calledByTeam: seat.team,
+          awaitingTeam: oppTeam,
+          responderSeat: privo.calledBySeat,
+          consultedByBot: false,
+          level: 1,
+          acceptStake: 3,
+          declineStake: 2,
+        };
+        addBubble(room, seatIdx, '¡Privo y Truco!', 'canto');
+        addLog(
+          room,
+          `${seat.name}: "¡Privo y Truco!" Rival priva el envite (sin revelar puntos). Truco cantado.`,
+          seat.team
+        );
+        broadcastRoom(room);
+        scheduleBotIfNeeded(room);
+        return { ok: true };
+      }
+    }
+
+    return { ok: false, error: 'Respuesta inválida para este Privo' };
   }
 
 
@@ -2282,6 +2485,43 @@ function applyActionInternal(
     state.pendingTruco = null;
     state.activeQuery = null;
     addBubble(room, seatIdx, 'No quiero', 'canto');
+
+    if (room.savedPendingPrivo && room.savedPendingPrivo.kind === 'envido') {
+      const privo = room.savedPendingPrivo;
+      room.savedPendingPrivo = null;
+      const declared = privo.enviteDeclared ?? 0;
+      const rivalSeats = state.seats.filter((s) => s.team === pending.calledByTeam);
+      const rivalMaxEnvido = Math.max(...rivalSeats.map((s) => s.envidoPoints));
+      const rivalHasFlor = rivalSeats.some((s) => s.hasFlor);
+
+      if (rivalHasFlor || rivalMaxEnvido > declared) {
+        addLog(
+          room,
+          `Se comprobó el envite rival (${rivalHasFlor ? 'Flor' : `${rivalMaxEnvido} pts`} > ${declared} pts). Se pagan 2 pts al adversario.`,
+          pending.calledByTeam
+        );
+        finishHand(
+          room,
+          pending.calledByTeam,
+          'Privo Truco rechazado (Envite superior comprobado)',
+          2
+        );
+      } else {
+        addLog(
+          room,
+          `¡Farol de Privo descubierto! El rival tenía ${rivalMaxEnvido} pts (no mataba ${declared} pts). Se otorga 1 pt a ${seat.name}.`,
+          seat.team
+        );
+        finishHand(
+          room,
+          seat.team,
+          'Farol de Privo descubierto (no mataba el envite)',
+          1
+        );
+      }
+      return { ok: true };
+    }
+
     finishHand(
       room,
       pending.calledByTeam,
@@ -2368,7 +2608,7 @@ function applyActionInternal(
   }
 
   if (action.type === 'play_card') {
-    if (state.pendingEnvido || state.pendingFlor || state.pendingTruco) {
+    if (state.pendingEnvido || state.pendingFlor || state.pendingTruco || state.pendingPrivo) {
       return { ok: false, error: 'Hay un canto pendiente por responder' };
     }
     if (state.turnSeat !== seatIdx) {
@@ -2418,6 +2658,12 @@ function applyActionInternal(
       return {
         ok: false,
         error: 'La primera carta siempre debe jugarse visible; solo la 2.ª y 3.ª carta pueden jugarse volteadas',
+      };
+    }
+    if (isFaceDown && state.bazaIndex === 1 && state.bazaWinners[0] === 'parda') {
+      return {
+        ok: false,
+        error: 'En primera parda se debe jugar arriba la carta mayor visible (no se puede voltear)',
       };
     }
 

@@ -556,12 +556,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ['pega_truco_alto', 'Truco y Alto'],
                     ['pega_truco_pequeno', 'Truco y Bajo'],
                     ['pega_truco_pasa', 'Truco y Pasa'],
+                    ['no_truco', 'Calma, no cantes Truco'],
+                    ['no_envido', 'Calma, no envídes'],
                   ] as const
                 ).map(([dir, label]) => {
                   const trucoBlocked =
-                    state.trucoLevel >= 4 ||
-                    Boolean(state.pendingTruco && state.pendingTruco.awaitingTeam !== myTeam) ||
-                    (!state.pendingTruco && state.trucoLevel > 0 && state.trucoOwnerTeam !== myTeam);
+                    (dir.startsWith('pega_truco') &&
+                      (state.trucoLevel >= 4 ||
+                        Boolean(state.pendingTruco && state.pendingTruco.awaitingTeam !== myTeam) ||
+                        (!state.pendingTruco && state.trucoLevel > 0 && state.trucoOwnerTeam !== myTeam)));
                   return (
                     <button
                       key={dir}
@@ -574,7 +577,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                       className={`rounded-md border px-2 py-1.5 text-[11px] font-bold disabled:opacity-35 ${
                         state.teamDirectives[myTeam] === dir
                           ? 'border-[#F5C542] bg-[#4D3710] text-[#FDE68A]'
-                          : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
+                          : dir === 'no_truco' || dir === 'no_envido'
+                            ? 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
+                            : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
                       }`}
                     >
                       {label}
@@ -739,14 +744,19 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const pendingTrucoForMe =
     state.pendingTruco &&
-    state.pendingTruco.awaitingTeam === myTeam &&
-    !trucoHandledByBotResponder
+    state.pendingTruco.awaitingTeam === myTeam
       ? state.pendingTruco
+      : null;
+
+  const pendingPrivoForMe =
+    state.pendingPrivo &&
+    state.pendingPrivo.awaitingTeam === myTeam
+      ? state.pendingPrivo
       : null;
 
   const myPlayedCardBlocked =
     !isMyTurn ||
-    Boolean(state.pendingEnvido || state.pendingFlor || state.pendingTruco);
+    Boolean(state.pendingEnvido || state.pendingFlor || state.pendingTruco || state.pendingPrivo);
 
   const partnerAnswerStandalone =
     partnerAnswerForMe &&
@@ -860,6 +870,43 @@ export const GameTable: React.FC<GameTableProps> = ({
         >
           Envido
         </button>
+
+        {/* Ley de Privo Flor (≥21 pts) */}
+        {state.scores[myTeam] >= 21 &&
+          mySeat?.hasFlor &&
+          state.bazaIndex === 0 &&
+          mySeat?.playedCards.length === 0 &&
+          !state.pendingPrivo &&
+          !state.florResolved &&
+          !state.pendingFlor && (
+            <button
+              type="button"
+              onClick={() => onSendAction({ type: 'pedir_privo_flor' })}
+              className="rounded-lg bg-[#D97706] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap shadow-md animate-pulse"
+              title="Pedir Flor al adversario (Ley de Privo a 21 o más pts)"
+            >
+              Pedir Flor (Privo)
+            </button>
+          )}
+
+        {/* Ley de Privo Envite (23 pts o 22x23 obligado) */}
+        {(state.scores[myTeam] === 23 ||
+          (state.scores[myTeam] === 22 && state.scores[myTeam === 0 ? 1 : 0] === 23)) &&
+          state.bazaIndex === 0 &&
+          mySeat?.playedCards.length === 0 &&
+          !state.pendingPrivo &&
+          !state.envidoResolved &&
+          !state.pendingEnvido &&
+          !mySeat?.hasFlor && (
+            <button
+              type="button"
+              onClick={() => onSendAction({ type: 'pedir_privo_envido' })}
+              className="rounded-lg bg-[#D97706] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap shadow-md animate-pulse"
+              title="Pedir Privo Envite con tu puntuación (Ley de Privo a 23 pts)"
+            >
+              Pedir Privo Envite
+            </button>
+          )}
 
         <button
           type="button"
@@ -1355,6 +1402,53 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {pendingPrivoForMe && (
+        <div className="flex flex-col items-center gap-1.5 rounded-xl border border-[#D97706]/80 bg-[#251A08]/96 px-3 py-2 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <span className="text-[11px] sm:text-xs font-semibold text-[#FDE68A]">
+              {pendingPrivoForMe.kind === 'flor'
+                ? `${state.seats[pendingPrivoForMe.calledBySeat]?.name} pide Flor (Ley de Privo)`
+                : `${state.seats[pendingPrivoForMe.calledBySeat]?.name} pide Privo de Envite con ${pendingPrivoForMe.enviteDeclared} pts`}
+            </span>
+            {pendingPrivoForMe.kind === 'flor' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSendAction({ type: 'respond_privo', response: 'privo_truco' })}
+                  className="rounded-lg bg-[#10B981] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#052318] hover:bg-[#34D399] whitespace-nowrap"
+                >
+                  ¡Privo y Truco!
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendAction({ type: 'respond_privo', response: 'no_flor' })}
+                  className="rounded-lg bg-[#D97706] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap"
+                >
+                  No hay Flor
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSendAction({ type: 'respond_privo', response: 'privo_truco' })}
+                  className="rounded-lg bg-[#10B981] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#052318] hover:bg-[#34D399] whitespace-nowrap"
+                >
+                  ¡Privo y Truco!
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendAction({ type: 'respond_privo', response: 'son_buenas' })}
+                  className="rounded-lg bg-[#D97706] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap"
+                >
+                  Son buenas
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
