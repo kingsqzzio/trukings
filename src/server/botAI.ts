@@ -12,6 +12,7 @@ import type {
   Card,
   EnvidoQueryAnswer,
   JuegoQueryAnswer,
+  PartnerDirective,
   PartnerProfile,
   PlayerSeat,
   QueryType,
@@ -1257,13 +1258,13 @@ function chooseBotCard(
   if (directive === 'juega_pequeno' || directive === 'pega_truco_pequeno') {
     return { card: sortedAsc[0], faceDown: false };
   }
-  if (directive === 'juega_alto' || directive === 'pega_truco_alto') {
+  if (directive === 'juega_alto' || directive === 'pega_truco_alto' || (directive as string) === 'ven') {
     return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
   }
 
   if (played.length === 0) {
     // Leading the baza
-    if (directive === 'voy' || baza1Parda || lostBaza1) {
+    if ((directive as string) === 'ven' || directive === 'voy' || baza1Parda || lostBaza1) {
       return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
     }
     // Personality slow-play / trap in Baza 1 when holding Perico/Perica + another solid card

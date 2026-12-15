@@ -116,7 +116,8 @@ export type PartnerDirective =
   | 'pega_truco_pequeno'
   | 'pega_truco_pasa'
   | 'no_truco'
-  | 'no_envido';
+  | 'no_envido'
+  | 'ven';
 
 export interface PendingPrivo {
   kind: 'flor' | 'envido';

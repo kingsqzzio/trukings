@@ -67,28 +67,26 @@ function DealerDeckWithVira({
 }) {
   if (!vira) return null;
 
+  const viraSize = size === 'xs' ? 'sm' : 'md';
+
   return (
     <div
-      className={`relative inline-flex items-center select-none shrink-0 ${
-        size === 'xs' ? 'gap-2.5' : 'gap-3.5 sm:gap-4'
-      } ${className}`}
-      title="La Vira a la derecha del repartidor (Mano a su derecha)"
+      className={`relative inline-flex items-center select-none shrink-0 ${className}`}
+      title="La Vira sobre el mazo"
     >
-      <div className="flex flex-col items-center gap-0.5">
-        <div className="rounded-lg shadow-xl ring-1 ring-[#F5C542]/50">
-          <SpanishCard card={vira} vira={vira} size={size} />
-        </div>
-        <span className="text-[9px] font-bold leading-none text-[#F5C542]">Vira</span>
-      </div>
-
-      <div className="flex flex-col items-center gap-0.5">
+      <div className="relative flex items-center">
         <div className="relative">
-          <SpanishCard faceDown size={size} className="translate-x-0.5 translate-y-0.5 opacity-80" />
-          <div className="absolute inset-0 rotate-[9deg]">
-            <SpanishCard faceDown size={size} className="shadow-2xl ring-1 ring-black/40" />
+          <SpanishCard faceDown size={size} className="opacity-80" />
+          <div className="absolute inset-0 translate-x-1 translate-y-1">
+            <SpanishCard faceDown size={size} className="shadow-xl" />
           </div>
         </div>
-        <span className="text-[9px] font-medium leading-none text-[#BAC8C0]">Mazo</span>
+        <div className="relative -ml-6 sm:-ml-8 z-10 drop-shadow-2xl">
+          <SpanishCard card={vira} vira={vira} size={viraSize} />
+          <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/90 px-1 py-0.5 text-[8px] font-bold text-[#F5C542] whitespace-nowrap border border-[#F5C542]/40">
+            Vira
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -556,6 +554,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ['pega_truco_alto', 'Truco y Alto'],
                     ['pega_truco_pequeno', 'Truco y Bajo'],
                     ['pega_truco_pasa', 'Truco y Pasa'],
+                    ['ven', '¡Ven! (Juega fuerte)'],
                     ['no_truco', 'Calma, no cantes Truco'],
                     ['no_envido', 'Calma, no envídes'],
                   ] as const

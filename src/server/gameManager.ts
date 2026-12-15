@@ -1683,8 +1683,9 @@ function applyActionInternal(
     else if (action.directive === 'pega_truco_alto') label = '¡Pega Truco y juega alto!';
     else if (action.directive === 'pega_truco_pequeno') label = '¡Pega Truco y juega bajo!';
     else if (action.directive === 'pega_truco_pasa') label = '¡Pega Truco y pasa!';
-    else if (action.directive === 'no_truco') label = 'Aún no pegues Truco';
-    else if (action.directive === 'no_envido') label = 'Aún no envides';
+    else if (action.directive === 'no_truco') label = 'Calma, no cantes Truco';
+    else if (action.directive === 'no_envido') label = 'Calma, no envídes';
+    else if (action.directive === 'ven') label = '¡Ven! (Juega fuerte)';
 
     addBubble(room, seatIdx, label, 'reply', seat.team, 'Seña al compañero');
     addLog(
