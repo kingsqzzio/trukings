@@ -986,7 +986,8 @@ export function decideBotAction(
     (teamQuery?.type === 'juego' &&
       (teamQuery.answerText === 'No vayas' ||
         teamQuery.answerText === 'No tengo nada' ||
-        teamQuery.answerText === 'Aún no pegues Truco')) ||
+        teamQuery.answerText === 'Aún no pegues Truco' ||
+        teamQuery.answerText === 'Calma, aún no pegues Truco')) ||
     Boolean(
       state.activeQuery &&
         (state.activeQuery.type === 'vengo' || state.activeQuery.type === 'vengo_fallback') &&

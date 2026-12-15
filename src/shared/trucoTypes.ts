@@ -32,6 +32,7 @@ export type JuegoQueryAnswer =
   | 'Juega la mayor'
   | 'Juega pasando'
   | 'Aún no pegues Truco'
+  | 'Calma, aún no pegues Truco'
   | 'No vayas'
   | 'No tengo nada';
 

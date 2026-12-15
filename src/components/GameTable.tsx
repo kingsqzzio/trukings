@@ -72,19 +72,24 @@ function DealerDeckWithVira({
   return (
     <div
       className={`relative inline-flex items-center select-none shrink-0 ${className}`}
-      title="La Vira sobre el mazo"
+      title="El mazo sobre la vira"
     >
       <div className="relative flex items-center">
-        <div className="relative">
-          <SpanishCard faceDown size={size} className="opacity-80" />
-          <div className="absolute inset-0 translate-x-1 translate-y-1">
-            <SpanishCard faceDown size={size} className="shadow-xl" />
-          </div>
+        <div className="relative z-0">
+          <SpanishCard card={vira} vira={vira} size={viraSize} />
+          <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/90 px-1 py-0.5 text-[8px] font-bold text-[#F5C542] whitespace-nowrap border border-[#F5C542]/40 z-20">
+            Vira
+          </span>
         </div>
         <div className="relative -ml-6 sm:-ml-8 z-10 drop-shadow-2xl">
-          <SpanishCard card={vira} vira={vira} size={viraSize} />
-          <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/90 px-1 py-0.5 text-[8px] font-bold text-[#F5C542] whitespace-nowrap border border-[#F5C542]/40">
-            Vira
+          <div className="relative">
+            <SpanishCard faceDown size={size} className="opacity-90" />
+            <div className="absolute inset-0 translate-x-1 translate-y-1">
+              <SpanishCard faceDown size={size} className="shadow-2xl" />
+            </div>
+          </div>
+          <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/90 px-1 py-0.5 text-[8px] font-medium text-[#BAC8C0] whitespace-nowrap border border-white/20 z-20">
+            Mazo
           </span>
         </div>
       </div>
@@ -1076,6 +1081,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ¡Pega Truco!
                   </button>
                 )}
+              <button
+                type="button"
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'Calma, aún no pegues Truco' })}
+                className="rounded-lg border border-amber-400/40 bg-amber-950/70 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/70 whitespace-nowrap"
+              >
+                Calma, aún no pegues Truco
+              </button>
               {(['¡Vente / Voy!', 'Tengo algo', 'Tengo poco', 'No tengo nada'] as JuegoQueryAnswer[]).map((ans) => (
                 <button
                   key={ans}
