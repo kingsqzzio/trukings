@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Plus,
   RotateCw,
+  Send,
   Trash2,
   User,
   Volume2,
@@ -20,7 +21,9 @@ import {
 import {
   calculateFaltaPoints,
   formatCardName,
+  getCardPower,
   getPartnerSeat,
+  getPlayedCardPower,
 } from '../shared/trucoEngine';
 
 import type {
@@ -136,6 +139,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [showLog, setShowLog] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [floatingActionsOpen, setFloatingActionsOpen] = useState(false);
+  const [tableChatInput, setTableChatInput] = useState('');
   const [botPickerSeat, setBotPickerSeat] = useState<number | null>(null);
 
   const [horizontalMode, setHorizontalMode] = useState<boolean>(() => {
@@ -326,6 +330,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const canSingFlorLey =
     state.phase === 'PLAYING' &&
     state.bazaIndex === 1 &&
+    !state.florResolved &&
     state.turnSeat === mySeatIdx &&
     mySeat?.playedCards.length === 1 &&
     mySeat?.florState === 'hidden_for_ley' &&
@@ -541,6 +546,19 @@ export const GameTable: React.FC<GameTableProps> = ({
             s.playedCards.map((pc, idx) => {
               const offsetY = idx * stepY;
               const offsetX = idx * stepX - ((s.playedCards.length - 1) * stepX) / 2;
+              const isTapadaHidden = Boolean(pc.tapada && !pc.tapadaRevealed && !isSelf);
+              const showFaceDown = Boolean(pc.faceDown || isTapadaHidden);
+              const titleText = pc.faceDown
+                ? isSelf
+                  ? `Pasaste con ${formatCardName(pc.card, state.vira)} (vale 0)`
+                  : 'Carta jugada pasando (volteada, vale 0)'
+                : pc.tapada && !pc.tapadaRevealed
+                  ? isSelf
+                    ? `Tapada con ${formatCardName(pc.card, state.vira)} (solo se destapa al final si hay Truco querido)`
+                    : 'Carta tapada de 2.ª (solo se destapa al final si hay Truco querido)'
+                  : pc.tapada && pc.tapadaRevealed
+                    ? `Destapada: ${formatCardName(pc.card, state.vira)}`
+                    : formatCardName(pc.card, state.vira);
               return (
                 <div
                   key={`${seatIdx}_played_${idx}`}
@@ -548,21 +566,25 @@ export const GameTable: React.FC<GameTableProps> = ({
                     transform: `translate(${offsetX}px, ${offsetY}px)`,
                     zIndex: 10 + idx,
                   }}
-                  title={
-                    pc.faceDown
-                      ? isSelf
-                        ? `Pasaste con ${formatCardName(pc.card, state.vira)} (vale 0)`
-                        : 'Carta jugada pasando (volteada, vale 0)'
-                      : formatCardName(pc.card, state.vira)
-                  }
+                  title={titleText}
                   className="absolute top-0 transition-transform duration-200"
                 >
                   <SpanishCard
                     card={pc.card}
                     vira={state.vira}
-                    faceDown={Boolean(pc.faceDown)}
+                    faceDown={showFaceDown}
                     size={cardSize}
                   />
+                  {pc.tapada && !pc.tapadaRevealed && (
+                    <span className="pointer-events-none absolute bottom-1 left-1 z-20 rounded border border-[#F5C542]/65 bg-[#2A1E08]/95 px-1 py-0.5 text-[8px] font-bold text-[#FDE68A] shadow">
+                      Tapada
+                    </span>
+                  )}
+                  {pc.tapada && pc.tapadaRevealed && (
+                    <span className="pointer-events-none absolute bottom-1 left-1 z-20 rounded border border-[#34D399]/65 bg-[#0F5132]/95 px-1 py-0.5 text-[8px] font-bold text-[#A7F3D0] shadow">
+                      Destapada
+                    </span>
+                  )}
                 </div>
               );
             })
@@ -670,14 +692,20 @@ export const GameTable: React.FC<GameTableProps> = ({
       {(mySeat?.hasFlor || mySeat?.florState === 'burned') && (
         <span
           className={`font-semibold ${
-            mySeat.florState === 'burned' ? 'text-[#FCA5A5]' : 'text-[#F5C542]'
+            mySeat.florState === 'burned'
+              ? 'text-[#FCA5A5]'
+              : mySeat.florState === 'settled'
+                ? 'text-[#CBD8D1]'
+                : 'text-[#F5C542]'
           }`}
         >
           {mySeat.florState === 'burned'
             ? '· Flor quemada'
-            : `· Flor (${mySeat.florPoints})${
-                mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''
-              }`}
+            : mySeat.florState === 'settled'
+              ? `· Flor resuelta (${mySeat.florPoints})`
+              : `· Flor (${mySeat.florPoints})${
+                  mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''
+                }`}
         </span>
       )}
       {is2v2 && mySeat?.peekedPartnerCard && (
@@ -906,6 +934,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             isPie ||
             state.phase !== 'PLAYING' ||
             state.bazaIndex !== 0 ||
+            state.florResolved ||
             mySeat?.playedCards.length !== 0 ||
             Boolean(mySeat?.declaredALey) ||
             mySeat?.florState === 'sung_entrada' ||
@@ -1537,6 +1566,19 @@ export const GameTable: React.FC<GameTableProps> = ({
           const selCard = mySeat?.hand.find((c) => c.id === selectedCardId);
           if (!selCard) return null;
           const cannotFlip = state.bazaIndex === 0 || (mySeat?.playedCards.length ?? 0) === 0;
+          const activePlayersCount = state.seats.filter((s) => !s.folded).length;
+          const canPlayTapada =
+            state.phase === 'PLAYING' &&
+            state.bazaIndex === 1 &&
+            state.currentBazaCards.length === activePlayersCount - 1 &&
+            (mySeat?.playedCards.length ?? 0) >= 1;
+          const oppMaxBaza2 = Math.max(
+            ...state.currentBazaCards
+              .filter((p) => p.team !== myTeam)
+              .map((p) => getPlayedCardPower(p, state.vira)),
+            0
+          );
+          const selKillsBaza2 = getCardPower(selCard, state.vira) > oppMaxBaza2;
           return (
             <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#10B981]/65 bg-[#0D3021]/96 px-3 py-2 shadow-2xl">
               <span className="text-[11px] sm:text-xs font-semibold text-[#A7F3D0]">
@@ -1552,6 +1594,39 @@ export const GameTable: React.FC<GameTableProps> = ({
               >
                 Jugar Normal
               </button>
+              {canPlayTapada && (
+                <>
+                  <button
+                    type="button"
+                    title="Jugar tapada al final de la 2.ª ronda (solo se destapa al final si se acepta Truco)"
+                    onClick={() => {
+                      onSendAction({ type: 'play_card', cardId: selCard.id, tapada: true });
+                      setSelectedCardId(null);
+                    }}
+                    className="rounded-lg border border-[#F5C542]/75 bg-[#362609] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#FDE68A] hover:bg-[#4D3710] whitespace-nowrap"
+                  >
+                    Jugar Tapada ({selKillsBaza2 ? 'Mata' : 'Farol'})
+                  </button>
+                  {canCallTruco && (
+                    <button
+                      type="button"
+                      title="Jugar carta tapada y cantar Truco de inmediato (se destapa al final solo si aceptan)"
+                      onClick={() => {
+                        onSendAction({
+                          type: 'play_card',
+                          cardId: selCard.id,
+                          tapada: true,
+                          callTruco: true,
+                        });
+                        setSelectedCardId(null);
+                      }}
+                      className="rounded-lg bg-[#D4A843] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
+                    >
+                      Tapada y ¡{nextTrucoLabel}!
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 disabled={cannotFlip}
@@ -1969,6 +2044,12 @@ export const GameTable: React.FC<GameTableProps> = ({
         >
           {/* 1. TOP OPPONENT (La Gocha style: badge+unplayed side-by-side, played stack in front) */}
           <div className="flex items-center justify-center gap-3 sm:gap-8 shrink-0">
+            {state.dealerSeat === topSeatIdx && (
+              <DealerDeckWithVira
+                vira={state.vira}
+                size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
+              />
+            )}
             <div
               className={`flex ${
                 isLandscape && isCompactHeight
@@ -1979,12 +2060,6 @@ export const GameTable: React.FC<GameTableProps> = ({
               {renderOpponentSeat(topSeatIdx, 'top', isLandscape && isCompactHeight)}
               {renderPlayedStack(topSeatIdx, isCompactPortrait)}
             </div>
-            {state.dealerSeat === topSeatIdx && (
-              <DealerDeckWithVira
-                vira={state.vira}
-                size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
-              />
-            )}
           </div>
 
           {/* 2. MIDDLE 2v2 ZONE: LEFT SEAT + RIGHT SEAT (both follow La Gocha: unplayed outer side, played in front towards center) */}
@@ -2001,14 +2076,14 @@ export const GameTable: React.FC<GameTableProps> = ({
             {is2v2 && leftSeatIdx !== null ? (
               <div className="flex flex-col items-start sm:items-center gap-1">
                 <div className="flex flex-row items-center justify-start gap-1.5 sm:gap-3">
-                  {renderOpponentSeat(leftSeatIdx, 'left')}
-                  {renderPlayedStack(leftSeatIdx, isCompactPortrait)}
                   {!isMobilePortrait && state.dealerSeat === leftSeatIdx && (
                     <DealerDeckWithVira vira={state.vira} size="xs" />
                   )}
+                  {renderOpponentSeat(leftSeatIdx, 'left')}
+                  {renderPlayedStack(leftSeatIdx, isCompactPortrait)}
                 </div>
                 {isMobilePortrait && state.dealerSeat === leftSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" className="ml-1" />
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="self-start ml-1" />
                 )}
               </div>
             ) : (
@@ -2024,8 +2099,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* Right Seat (+1 counter-clockwise) */}
             {is2v2 && rightSeatIdx !== null ? (
-              <div className="flex flex-col items-end sm:items-center gap-1">
-                <div className="flex flex-row items-center justify-end gap-1.5 sm:gap-3">
+              <div className="flex flex-col items-start sm:items-center gap-1">
+                <div className="flex flex-row items-center justify-end gap-1.5 sm:gap-3 w-full">
                   {!isMobilePortrait && state.dealerSeat === rightSeatIdx && (
                     <DealerDeckWithVira vira={state.vira} size="xs" />
                   )}
@@ -2033,7 +2108,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {renderOpponentSeat(rightSeatIdx, 'right')}
                 </div>
                 {isMobilePortrait && state.dealerSeat === rightSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" className="mr-1" />
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="self-start ml-1" />
                 )}
               </div>
             ) : (
@@ -2067,13 +2142,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             )}
 
             {isLandscape && isCompactHeight ? (
-              /* LANDSCAPE / HORIZONTAL COMPACT PHONE TRAY: Your Played Stack + Vira + Hand + Buttons in ONE sleek strip */
+              /* LANDSCAPE / HORIZONTAL COMPACT PHONE TRAY: Vira + Your Played Stack + Hand + Buttons in ONE sleek strip */
               <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0B2117]/92 px-2.5 py-1.5 backdrop-blur-xs">
                 <div className="flex items-center gap-2 shrink-0">
-                  {renderPlayedStack(mySeatIdx, true)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira vira={state.vira} size="xs" />
                   )}
+                  {renderPlayedStack(mySeatIdx, true)}
                 </div>
 
                 <div className="flex flex-col items-center gap-1 shrink-0">
@@ -2083,12 +2158,16 @@ export const GameTable: React.FC<GameTableProps> = ({
 
                 <div className="flex-1 flex items-center justify-end gap-1.5 min-w-0">
                   {actionControlsBlock}
-                  {partnerSignalsBlock && (
+                  {isSeated && (
                     <button
                       type="button"
                       onClick={() => toggleFloatingActions()}
-                      aria-label="Señas al compañero"
-                      title="Señas y consultas al compañero"
+                      aria-label="Señas y mensaje a la mesa"
+                      title={
+                        partnerSignalsBlock
+                          ? 'Señas al compañero y decir a todos'
+                          : 'Decir mensaje a toda la mesa'
+                      }
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D4A843] to-[#B8860B] text-[#0B2419] shadow-lg ring-1 ring-white/30 hover:scale-105 transition-transform"
                     >
                       {floatingActionsOpen ? (
@@ -2102,15 +2181,15 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             ) : (
               <>
-                {/* In front of player: Played stack + Vira/Mazo (if human is dealer) */}
+                {/* In front of player: Vira/Mazo to the LEFT of the dealer + Played stack */}
                 <div className="flex items-center justify-center gap-4 sm:gap-10">
-                  {renderPlayedStack(mySeatIdx, isCompactPortrait)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira
                       vira={state.vira}
                       size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
                     />
                   )}
+                  {renderPlayedStack(mySeatIdx, isCompactPortrait)}
                 </div>
 
                 {/* Bottom Unplayed Hand Tray (guaranteed to fit 100% inside portrait viewport without clipping) */}
@@ -2135,12 +2214,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {isLandscape && (
                     <div className="flex items-end gap-2 max-w-[500px]">
                       {actionControlsBlock}
-                      {partnerSignalsBlock && (
+                      {isSeated && (
                         <button
                           type="button"
                           onClick={() => toggleFloatingActions()}
-                          aria-label="Señas al compañero"
-                          title="Señas y consultas al compañero"
+                          aria-label="Señas y mensaje a la mesa"
+                          title={
+                            partnerSignalsBlock
+                              ? 'Señas al compañero y decir a todos'
+                              : 'Decir mensaje a toda la mesa'
+                          }
                           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D4A843] to-[#B8860B] text-[#0B2419] shadow-lg ring-1 ring-white/30 hover:scale-105 transition-transform"
                         >
                           {floatingActionsOpen ? (
@@ -2156,14 +2239,20 @@ export const GameTable: React.FC<GameTableProps> = ({
               </>
             )}
 
-            {/* Icon-only Floating Action Button (FAB) + Consolidated Cantos & Partner Signals Menu */}
+            {/* Icon-only Floating Action Button (FAB) + Consolidated Cantos, Partner Signals & Public Table Message */}
             {((!isLandscape && state.phase === 'PLAYING') ||
-              (isLandscape && floatingActionsOpen && Boolean(partnerSignalsBlock))) && (
+              (isLandscape && floatingActionsOpen && isSeated)) && (
               <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex flex-col items-end gap-2">
                 {floatingActionsOpen && (
                   <div className="flex max-h-[72dvh] w-72 flex-col gap-2 overflow-y-auto rounded-2xl border border-[#D4A843]/55 bg-[#0B2117]/98 p-3 shadow-2xl backdrop-blur-md">
                     <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-xs font-bold text-[#F5C542]">
-                      <span>{!isLandscape ? 'Cantos & Señas' : 'Señas al Compañero'}</span>
+                      <span>
+                        {!isLandscape
+                          ? 'Cantos, Señas y Voz'
+                          : partnerSignalsBlock
+                            ? 'Señas y Mensaje'
+                            : 'Mensaje a la Mesa'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => toggleFloatingActions(false)}
@@ -2183,6 +2272,39 @@ export const GameTable: React.FC<GameTableProps> = ({
 
                     {/* All partner queries & directives (consolidated from old partner seat menu) */}
                     {partnerSignalsBlock}
+
+                    {/* Public message to everyone at the table */}
+                    {isSeated && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const clean = tableChatInput.trim();
+                          if (!clean) return;
+                          onSendAction({ type: 'chat_message', text: clean });
+                          setTableChatInput('');
+                          toggleFloatingActions(false);
+                        }}
+                        className="flex items-center gap-1.5 border-t border-white/10 pt-2"
+                      >
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={tableChatInput}
+                          onChange={(e) => setTableChatInput(e.target.value)}
+                          placeholder="Decir algo a todos..."
+                          className="min-w-0 flex-1 rounded-lg border border-white/20 bg-[#0A1E14] px-2.5 py-1.5 text-xs text-[#F7F4EC] placeholder:text-[#9FB2A7]/70 focus:border-[#D4A843] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!tableChatInput.trim()}
+                          aria-label="Decir a todos"
+                          title="Enviar mensaje a toda la mesa"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#D4A843] text-[#0B2419] hover:bg-[#E4B956] disabled:opacity-40"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                        </button>
+                      </form>
+                    )}
                   </div>
                 )}
 
@@ -2190,8 +2312,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     onClick={() => toggleFloatingActions()}
-                    aria-label={floatingActionsOpen ? 'Cerrar opciones' : 'Cantar y señas'}
-                    title="Cantos y señas al compañero"
+                    aria-label={floatingActionsOpen ? 'Cerrar opciones' : 'Cantar, señas y decir'}
+                    title="Cantos, señas y decir a todos"
                     className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-[#D4A843] to-[#B8860B] text-[#0B2419] shadow-2xl ring-2 ring-white/35 hover:scale-105 active:scale-95 transition-transform"
                   >
                     {floatingActionsOpen ? (
@@ -2339,6 +2461,52 @@ export const GameTable: React.FC<GameTableProps> = ({
                 Sin envite querido ni flor: las cartas pasadas o no jugadas permanecen ocultas.
               </p>
             )}
+
+            {/* Revealed Tapada card in Baza 2 (ONLY shown if Truco was accepted) */}
+            {(() => {
+              const baza2 = state.allBazasCards[1] ?? [];
+              const revealedTapadas = baza2.filter((p) => p.tapada && p.tapadaRevealed);
+              if (revealedTapadas.length === 0) return null;
+              return (
+                <div className="flex flex-col gap-2 rounded-xl border border-[#34D399]/40 bg-[#0B251A] p-3">
+                  <div className="text-xs font-semibold text-[#6EE7B7]">
+                    Carta Tapada Destapada (Truco aceptado)
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    {revealedTapadas.map((tp, idx) => {
+                      const rivalMaxBaza2 = Math.max(
+                        ...baza2
+                          .filter((c) => c.team !== tp.team)
+                          .map((c) => getPlayedCardPower(c, state.vira)),
+                        0
+                      );
+                      const tapadaPwr = getCardPower(tp.card, state.vira);
+                      const didKill = rivalMaxBaza2 <= 0 || tapadaPwr > rivalMaxBaza2;
+                      return (
+                        <div key={`${tp.seat}_${idx}`} className="flex items-center gap-2.5">
+                          <SpanishCard card={tp.card} vira={state.vira} size="sm" />
+                          <div className="text-xs">
+                            <div className="font-semibold text-[#E3ECE7]">
+                              {state.seats[tp.seat]?.name} ({tp.team === myTeam ? 'Nosotros' : 'Ellos'})
+                            </div>
+                            <div className="text-[#CBD8D1]">
+                              {formatCardName(tp.card, state.vira)}
+                            </div>
+                            <div
+                              className={`text-[11px] font-bold ${
+                                didKill ? 'text-[#6EE7B7]' : 'text-[#FDE68A]'
+                              }`}
+                            >
+                              {didKill ? '¡Mató la 2.ª baza!' : 'No mataba (era farol)'}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex items-center justify-end gap-2.5 border-t border-white/10 pt-3">
               <button

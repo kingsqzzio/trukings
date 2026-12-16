@@ -206,7 +206,14 @@ export type BotDecision =
   | { type: 'pedir_privo_flor' }
   | { type: 'pedir_privo_envido'; enviteAmount?: number }
   | { type: 'respond_privo'; response: 'privo_truco' | 'no_flor' | 'son_buenas' }
-  | { type: 'play_card'; cardId: string; faceDown?: boolean; sayText?: string };
+  | {
+      type: 'play_card';
+      cardId: string;
+      faceDown?: boolean;
+      tapada?: boolean;
+      callTruco?: boolean;
+      sayText?: string;
+    };
 
 interface SeenCardAnalysis {
   highestUnseenPower: number;
@@ -236,6 +243,9 @@ function analyzeSeenCards(
   }
   for (const baza of state.allBazasCards) {
     for (const p of baza) {
+      if (p.tapada && !p.tapadaRevealed && p.seat !== bot.seat) {
+        continue;
+      }
       if (p.faceDown) {
         if (p.team !== botTeam) oppFaceDownCount += 1;
       } else {
@@ -624,15 +634,23 @@ export function decideBotAction(
       state.bazaWinners[0] !== botTeam &&
       state.bazaWinners[0] !== 'parda';
 
+    const hasUnrevealedOppTapada = state.currentBazaCards.some(
+      (p) => p.team !== botTeam && Boolean(p.tapada) && !p.tapadaRevealed
+    );
     let oppCurrentMax = -1;
     let teamCurrentMax = -1;
     for (const p of state.currentBazaCards) {
+      if (p.tapada && !p.tapadaRevealed && p.seat !== botSeat) continue;
       const pwr = getPlayedCardPower(p, state.vira);
       if (p.team === botTeam) {
         if (pwr > teamCurrentMax) teamCurrentMax = pwr;
       } else {
         if (pwr > oppCurrentMax) oppCurrentMax = pwr;
       }
+    }
+    if (hasUnrevealedOppTapada) {
+      if (teamCurrentMax >= 75 && wonBaza1) strength += 10;
+      else if (teamCurrentMax < 60 && !wonBaza1 && maxBotPower < 75) strength -= 8;
     }
     const oppUnplayed = state.seats.some(
       (s) =>
@@ -666,7 +684,11 @@ export function decideBotAction(
     const botAlreadyPlayedBaza = state.currentBazaCards.some((c) => c.seat === botSeat);
     const effectiveBotMax = botAlreadyPlayedBaza ? -1 : maxBotPower;
 
-    if (!oppDeclineWinsMatch && (lostBaza1 || baza1Parda || state.bazaIndex === 2)) {
+    if (
+      !oppDeclineWinsMatch &&
+      !hasUnrevealedOppTapada &&
+      (lostBaza1 || baza1Parda || state.bazaIndex === 2)
+    ) {
       if (
         oppCurrentMax >= 0 &&
         !partnerUnplayed &&
@@ -679,6 +701,7 @@ export function decideBotAction(
 
     // Guaranteed win on decisive trick when all opponents have played
     const guaranteedWin =
+      !hasUnrevealedOppTapada &&
       (wonBaza1 || baza1Parda || state.bazaIndex === 2) &&
       !oppUnplayed &&
       oppCurrentMax >= 0 &&
@@ -768,8 +791,8 @@ export function decideBotAction(
   // 5. Active Turn Actions
   if (state.turnSeat !== botSeat) return null;
 
-  // Mandatory Flor A Ley before playing 2nd card
-  if (state.bazaIndex === 1 && bot.florState === 'hidden_for_ley') {
+  // Mandatory Flor A Ley before playing 2nd card (only if Flor wasn't already resolved in Baza 1)
+  if (state.bazaIndex === 1 && !state.florResolved && bot.florState === 'hidden_for_ley') {
     return { type: 'sing_flor_ley' };
   }
 
@@ -925,6 +948,7 @@ export function decideBotAction(
   let oppCurrentMax = -1;
   let teamCurrentMax = -1;
   for (const p of state.currentBazaCards) {
+    if (p.tapada && !p.tapadaRevealed && p.seat !== botSeat) continue;
     const pwr = getPlayedCardPower(p, state.vira);
     if (p.team === botTeam) {
       if (pwr > teamCurrentMax) teamCurrentMax = pwr;
@@ -1155,13 +1179,15 @@ export function decideBotAction(
     return { type: 'ask_query', queryType: 'vengo' };
   }
 
-  // Choose best card (normal or face-down)
+  // Choose best card (normal, face-down, or Baza 2 tapada)
   const choice = chooseBotCard(state, botSeat, partnerProfile);
   if (!choice) return null;
   return {
     type: 'play_card',
     cardId: choice.card.id,
     faceDown: choice.faceDown,
+    tapada: choice.tapada,
+    callTruco: choice.callTruco,
     sayText: choice.sayText,
   };
 }
@@ -1170,7 +1196,7 @@ function chooseBotCard(
   state: TrucoGameState,
   botSeat: number,
   partnerProfile: PartnerProfile
-): { card: Card; faceDown: boolean; sayText?: string } | null {
+): { card: Card; faceDown: boolean; tapada?: boolean; callTruco?: boolean; sayText?: string } | null {
   const bot = state.seats[botSeat];
   if (!bot || bot.hand.length === 0) return null;
 
@@ -1305,8 +1331,8 @@ function chooseBotCard(
     }
   }
 
-  const numPlayers = state.seats.length;
-  const remainingSeatsInBaza = numPlayers - played.length - 1;
+  const activePlayersCount = state.seats.filter((s) => !s.folded).length;
+  const remainingSeatsInBaza = activePlayersCount - played.length - 1;
 
   if (currentWinner === bot.team && remainingSeatsInBaza === 0) {
     return { card: sortedAsc[0], faceDown: canPlayFaceDown };
@@ -1353,6 +1379,23 @@ function chooseBotCard(
   }
 
   const beatingCards = sortedAsc.filter((c) => getCardPower(c, state.vira) > oppMaxPower);
+
+  // At the end of Baza 2, bot may play Tapada + Truco (killing card or tactical bluff)
+  if (
+    state.bazaIndex === 1 &&
+    remainingSeatsInBaza === 0 &&
+    !state.pendingTruco &&
+    state.trucoLevel === 0 &&
+    directive !== 'no_truco'
+  ) {
+    if (beatingCards.length > 0 && Math.random() < 0.32) {
+      return { card: beatingCards[0], faceDown: false, tapada: true, callTruco: true };
+    }
+    if (beatingCards.length === 0 && wonBaza1 && Math.random() < persona.trucoBluffRate * 0.22) {
+      return { card: sortedAsc[0], faceDown: false, tapada: true, callTruco: true };
+    }
+  }
+
   if (beatingCards.length > 0) {
     if (baza1Parda && remainingSeatsInBaza > 0) {
       return { card: beatingCards[beatingCards.length - 1], faceDown: false };

@@ -135,6 +135,8 @@ export interface PlayedCard {
   team: TeamId;
   card: Card;
   faceDown?: boolean;
+  tapada?: boolean;
+  tapadaRevealed?: boolean;
   bazaIndex?: number;
 }
 
@@ -151,7 +153,7 @@ export interface PlayerSeat {
   playedCards: PlayedCard[];
   peekedPartnerCard?: Card | null;
   hasFlor: boolean;
-  florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley' | 'burned';
+  florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley' | 'burned' | 'settled';
   declaredALey?: boolean;
   leyEnvidoAmount?: number;
   leyEnvidoIsFalta?: boolean;
@@ -256,6 +258,7 @@ export interface TrucoGameState {
   trucoLevel: TrucoLevel;
   trucoOwnerTeam: TeamId | null; // team that holds "el quiero" (can raise next)
   pendingTruco: PendingTruco | null;
+  pendingBaza2TapadaResolution?: boolean;
   pendingPrivo: PendingPrivo | null;
 
   // Queries & directives
@@ -301,7 +304,14 @@ export type PlayerAction =
   | { type: 'switch_mode'; mode: GameMode }
   | { type: 'join_team'; team: TeamId; seat?: number }
   | { type: 'leave_room' }
-  | { type: 'play_card'; cardId: string; faceDown?: boolean }
+  | { type: 'chat_message'; text: string }
+  | {
+      type: 'play_card';
+      cardId: string;
+      faceDown?: boolean;
+      tapada?: boolean;
+      callTruco?: boolean;
+    }
   | { type: 'call_envido'; amount: number; isFalta?: boolean }
   | { type: 'accept_envido' }
   | { type: 'decline_envido' }

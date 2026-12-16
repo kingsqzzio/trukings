@@ -4,7 +4,9 @@ import {
   calculateFaltaPoints,
   calculateFlorPoints,
   createSpanishDeck,
+  formatCardName,
   getBestEnvidoCards,
+  getCardPower,
   getNextSeat,
   getPartnerSeat,
   getPlayedCardPower,
@@ -185,6 +187,7 @@ export function createRoom(
     trucoLevel: 0,
     trucoOwnerTeam: null,
     pendingTruco: null,
+    pendingBaza2TapadaResolution: false,
     pendingPrivo: null,
     activeQuery: null,
     vengoResolvedBaza: -1,
@@ -640,6 +643,7 @@ function startNewHand(room: InternalRoom) {
   state.trucoLevel = 0;
   state.trucoOwnerTeam = null;
   state.pendingTruco = null;
+  state.pendingBaza2TapadaResolution = false;
   state.pendingPrivo = null;
   state.activeQuery = null;
   state.vengoResolvedBaza = -1;
@@ -757,16 +761,19 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
   const { state } = room;
   const order = getSeatOrderFromMano(state.manoSeat, state.seats.length);
 
-  // Determine teams with valid active Flor (burned or un-sung Pie Flor is NEVER paid)
-  const activeFlorSeats = state.seats.filter(
-    (s) =>
-      s.hasFlor &&
-      (s.florState === 'sung_entrada' ||
-        s.florState === 'sung_ley' ||
-        (state.bazaIndex === 0 &&
-          s.florState === 'hidden_for_ley' &&
-          s.seat !== state.dealerSeat))
-  );
+  // Determine teams with valid active Flor (burned, settled-by-decline, or un-sung Pie Flor are NEVER paid again)
+  const activeFlorSeats =
+    state.florResolved && !state.acceptedFlor
+      ? []
+      : state.seats.filter(
+          (s) =>
+            s.hasFlor &&
+            (s.florState === 'sung_entrada' ||
+              s.florState === 'sung_ley' ||
+              (state.bazaIndex === 0 &&
+                s.florState === 'hidden_for_ley' &&
+                s.seat !== state.dealerSeat))
+        );
   const team0FlorSeats = activeFlorSeats.filter((s) => s.team === 0);
   const team1FlorSeats = activeFlorSeats.filter((s) => s.team === 1);
   const team0HasFlor = team0FlorSeats.length > 0;
@@ -970,6 +977,50 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
 
 const HAND_REVIEW_DELAY_MS = 5000;
 
+function revealTapadaCardsIfTrucoAccepted(room: InternalRoom) {
+  const { state } = room;
+  if (state.trucoLevel <= 0) return;
+
+  const baza2Cards = state.allBazasCards[1] ?? [];
+  const markRevealed = (list: PlayedCard[]) => {
+    for (const p of list) {
+      if (p.tapada && !p.tapadaRevealed) {
+        p.tapadaRevealed = true;
+      }
+    }
+  };
+
+  const unrevealed = baza2Cards.filter((p) => p.tapada && !p.tapadaRevealed);
+  if (unrevealed.length === 0) return;
+
+  for (const p of unrevealed) {
+    p.tapadaRevealed = true;
+    const rivalMaxBaza2 = Math.max(
+      ...baza2Cards
+        .filter((c) => c.team !== p.team)
+        .map((c) => getPlayedCardPower(c, state.vira)),
+      0
+    );
+    const tapadaPwr = getCardPower(p.card, state.vira);
+    const outcome =
+      rivalMaxBaza2 <= 0 || tapadaPwr > rivalMaxBaza2
+        ? '¡Mató la 2.ª baza!'
+        : tapadaPwr === rivalMaxBaza2
+          ? '¡Empató la 2.ª baza!'
+          : 'No mataba (jugada de presión)';
+    addLog(
+      room,
+      `Se destapa la carta tapada de ${state.seats[p.seat]?.name}: ${formatCardName(p.card, state.vira)} (${outcome}).`,
+      p.team
+    );
+  }
+
+  for (const seat of state.seats) {
+    markRevealed(seat.playedCards);
+  }
+  markRevealed(state.currentBazaCards);
+}
+
 function scheduleHandResolution(
   room: InternalRoom,
   winnerTeam: TeamId,
@@ -978,6 +1029,7 @@ function scheduleHandResolution(
 ) {
   clearRoomTimers(room);
   const { state } = room;
+  revealTapadaCardsIfTrucoAccepted(room);
   state.phase = 'HAND_REVIEW';
   state.handReviewUntil = Date.now() + HAND_REVIEW_DELAY_MS;
   state.activeQuery = null;
@@ -989,10 +1041,19 @@ function scheduleHandResolution(
   }, HAND_REVIEW_DELAY_MS);
 }
 
-function finishHand(room: InternalRoom, winnerTeam: TeamId, reason: string, trucoPoints: number) {
+function finishHand(
+  room: InternalRoom,
+  winnerTeam: TeamId,
+  reason: string,
+  trucoPoints: number,
+  allowTapadaReveal = true
+) {
   clearRoomTimers(room);
   const { state } = room;
   state.handReviewUntil = null;
+  if (allowTapadaReveal) {
+    revealTapadaCardsIfTrucoAccepted(room);
+  }
 
   // 1. Settle deferred Flor & Envido first (official Venezuelan Truco scoring order)
   const { matchEnded: matchEndedByEnvite, revealedEnvites } =
@@ -1075,6 +1136,13 @@ function acceptFlorWithoutRevealing(room: InternalRoom, acceptingSeatIdx: number
     (acceptingSeat.florState === 'available' || acceptingSeat.florState === 'hidden_for_ley')
   ) {
     acceptingSeat.florState = state.bazaIndex === 1 ? 'sung_ley' : 'sung_entrada';
+  }
+  for (const s of state.seats) {
+    if (s.florState === 'hidden_for_ley' || s.florState === 'available') {
+      s.florState = 'settled';
+      s.leyEnvidoAmount = 0;
+      s.leyEnvidoIsFalta = false;
+    }
   }
 
   state.acceptedFlor = {
@@ -1522,6 +1590,18 @@ function applyActionInternal(
   const seat = state.seats[seatIdx];
   if (!seat || seat.id !== actorId) return { ok: false, error: 'Actor inválido' };
 
+  if (action.type === 'chat_message') {
+    const clean =
+      typeof action.text === 'string' ? action.text.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    if (!clean) {
+      return { ok: false, error: 'Escribe un mensaje antes de enviar' };
+    }
+    addBubble(room, seatIdx, clean, 'canto');
+    addLog(room, `${seat.name} dice: "${clean}"`, seat.team);
+    broadcastRoom(room);
+    return { ok: true };
+  }
+
   if (action.type === 'finish_peek') {
     if (state.phase === 'DEALING_PEEK') {
       if (!state.peekReadySeats.includes(seatIdx)) {
@@ -1932,6 +2012,13 @@ function applyActionInternal(
         bothHaveFlor: false,
       };
       state.florResolved = true;
+      for (const s of state.seats) {
+        if (s.florState === 'hidden_for_ley' || s.florState === 'available') {
+          s.florState = 'settled';
+          s.leyEnvidoAmount = 0;
+          s.leyEnvidoIsFalta = false;
+        }
+      }
       if (room.savedPendingTruco) {
         state.pendingTruco = room.savedPendingTruco;
         room.savedPendingTruco = null;
@@ -2128,6 +2215,13 @@ function applyActionInternal(
     const { calledByTeam, declineStake } = state.pendingFlor;
     state.florResolved = true;
     state.pendingFlor = null;
+    for (const s of state.seats) {
+      if (s.florState === 'hidden_for_ley' || s.florState === 'available') {
+        s.florState = 'settled';
+        s.leyEnvidoAmount = 0;
+        s.leyEnvidoIsFalta = false;
+      }
+    }
     addBubble(room, seatIdx, 'No quiero, la mía es chica', 'canto');
     addLog(
       room,
@@ -2462,9 +2556,11 @@ function applyActionInternal(
       return { ok: false, error: 'No hay Truco pendiente para tu equipo' };
     }
     const pending = state.pendingTruco;
+    const shouldAdvanceTapada = Boolean(state.pendingBaza2TapadaResolution);
     state.trucoLevel = pending.level;
     state.trucoOwnerTeam = seat.team; // Accepting team now owns "el quiero"
     state.pendingTruco = null;
+    state.pendingBaza2TapadaResolution = false;
     state.activeQuery = null;
 
     addBubble(room, seatIdx, '¡Quiero!', 'canto');
@@ -2473,6 +2569,9 @@ function applyActionInternal(
       `${seat.name} acepta el ${getTrucoLabel(pending.level)} (${pending.acceptStake} pts en juego).`,
       seat.team
     );
+    if (shouldAdvanceTapada) {
+      advanceTurnAfterCardPlay(room);
+    }
     broadcastRoom(room);
     scheduleBotIfNeeded(room);
     return { ok: true };
@@ -2483,7 +2582,9 @@ function applyActionInternal(
       return { ok: false, error: 'No hay Truco pendiente' };
     }
     const pending = state.pendingTruco;
+    const wasTapadaTrucoDeclined = Boolean(state.pendingBaza2TapadaResolution);
     state.pendingTruco = null;
+    state.pendingBaza2TapadaResolution = false;
     state.activeQuery = null;
     addBubble(room, seatIdx, 'No quiero', 'canto');
 
@@ -2505,7 +2606,8 @@ function applyActionInternal(
           room,
           pending.calledByTeam,
           'Privo Truco rechazado (Envite superior comprobado)',
-          2
+          2,
+          !wasTapadaTrucoDeclined
         );
       } else {
         addLog(
@@ -2517,7 +2619,8 @@ function applyActionInternal(
           room,
           seat.team,
           'Farol de Privo descubierto (no mataba el envite)',
-          1
+          1,
+          !wasTapadaTrucoDeclined
         );
       }
       return { ok: true };
@@ -2527,7 +2630,8 @@ function applyActionInternal(
       room,
       pending.calledByTeam,
       `${getTrucoLabel(pending.level)} rechazado`,
-      pending.declineStake
+      pending.declineStake,
+      !wasTapadaTrucoDeclined
     );
     return { ok: true };
   }
@@ -2616,8 +2720,8 @@ function applyActionInternal(
       return { ok: false, error: 'No es tu turno' };
     }
 
-    // If player reserved Flor A Ley in Baza 1 and plays their 2nd card WITHOUT singing Flor first -> BURN it (unpaid)!
-    if (state.bazaIndex === 1 && seat.florState === 'hidden_for_ley') {
+    // If player reserved Flor A Ley in Baza 1 and plays their 2nd card WITHOUT singing Flor first (and Flor wasn't already resolved in Baza 1) -> BURN it!
+    if (state.bazaIndex === 1 && !state.florResolved && seat.florState === 'hidden_for_ley') {
       seat.florState = 'burned';
       seat.hasFlor = false;
       seat.leyEnvidoAmount = 0;
@@ -2654,7 +2758,32 @@ function applyActionInternal(
       }
     }
 
-    const isFaceDown = Boolean(action.faceDown);
+    const isTapada = Boolean(action.tapada);
+    const wantsTrucoWithTapada = Boolean(action.callTruco);
+    const activePlayersCount = state.seats.filter((s) => !s.folded).length;
+
+    if (isTapada) {
+      if (state.bazaIndex !== 1 || state.currentBazaCards.length !== activePlayersCount - 1) {
+        return {
+          ok: false,
+          error: 'La carta tapada solo puede jugarse como última carta de la 2.ª ronda',
+        };
+      }
+    }
+
+    if (wantsTrucoWithTapada) {
+      if (!isTapada) {
+        return { ok: false, error: 'Solo se canta junto con una carta tapada' };
+      }
+      if (state.trucoLevel >= 4) {
+        return { ok: false, error: 'Ya está en el máximo nivel de Truco' };
+      }
+      if (state.trucoLevel > 0 && state.trucoOwnerTeam !== seat.team) {
+        return { ok: false, error: 'El rival tiene el quiero para subir el Truco' };
+      }
+    }
+
+    const isFaceDown = !isTapada && Boolean(action.faceDown);
     if (isFaceDown && (state.bazaIndex === 0 || seat.playedCards.length === 0)) {
       return {
         ok: false,
@@ -2675,6 +2804,8 @@ function applyActionInternal(
       team: seat.team,
       card: playedCard,
       faceDown: isFaceDown,
+      tapada: isTapada,
+      tapadaRevealed: false,
       bazaIndex: state.bazaIndex,
     };
     seat.playedCards.push(entry);
@@ -2695,6 +2826,51 @@ function applyActionInternal(
 
     if (isFaceDown) {
       addLog(room, `${seat.name} juega una carta volteada (vale 0).`, seat.team);
+    } else if (isTapada && wantsTrucoWithTapada) {
+      const nextLevel = (state.trucoLevel + 1) as 1 | 2 | 3 | 4;
+      const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
+      const label = getTrucoLabel(nextLevel);
+      let responderSeat = getNextSeat(seatIdx, state.seats.length);
+      while (state.seats[responderSeat].team !== oppTeam || state.seats[responderSeat].folded) {
+        responderSeat = getNextSeat(responderSeat, state.seats.length);
+        if (responderSeat === seatIdx) break;
+      }
+
+      state.activeQuery = null;
+      state.pendingBaza2TapadaResolution = true;
+      state.pendingTruco = {
+        calledBySeat: seatIdx,
+        calledByTeam: seat.team,
+        awaitingTeam: oppTeam,
+        responderSeat,
+        consultedByBot: false,
+        level: nextLevel,
+        acceptStake: getTrucoAcceptPoints(nextLevel, state.scores),
+        declineStake: getTrucoDeclinePoints(nextLevel),
+      };
+
+      if (!seat.isBot) {
+        room.telemetry.humanCalledTruco = true;
+      }
+
+      const dir = state.teamDirectives[seat.team];
+      if (dir === 'pega_truco') state.teamDirectives[seat.team] = null;
+      else if (dir === 'pega_truco_alto') state.teamDirectives[seat.team] = 'juega_alto';
+      else if (dir === 'pega_truco_pequeno') state.teamDirectives[seat.team] = 'juega_pequeno';
+      else if (dir === 'pega_truco_pasa') state.teamDirectives[seat.team] = 'pasa';
+
+      addBubble(room, seatIdx, `Tapada y ¡${label}!`, 'canto');
+      addLog(
+        room,
+        `${seat.name} juega carta tapada en 2.ª y canta ¡${label}!`,
+        seat.team
+      );
+      broadcastRoom(room);
+      scheduleBotIfNeeded(room);
+      return { ok: true };
+    } else if (isTapada) {
+      addBubble(room, seatIdx, 'Tapada', 'canto');
+      addLog(room, `${seat.name} juega su última carta de 2.ª tapada.`, seat.team);
     }
 
     advanceTurnAfterCardPlay(room);
@@ -2707,7 +2883,7 @@ function applyActionInternal(
 }
 
 /**
- * Sanitize state per user so hidden hands and face-down (pasando) cards are NEVER leaked to opponents.
+ * Sanitize state per user so hidden hands, face-down (pasando), and unrevealed tapada cards are NEVER leaked to opponents.
  */
 export function sanitizeStateForUser(
   state: TrucoGameState,
@@ -2722,9 +2898,12 @@ export function sanitizeStateForUser(
   const viewerSeat = state.seats.find((s) => s.id === viewerUserId);
   const viewerTeam = viewerSeat?.team ?? null;
 
-  // Never leak unplayed hand cards or face-down (pasando) cards to opponents, even at HAND_END / MATCH_END
+  // Never leak unplayed hand cards, face-down (pasando), or unrevealed tapada cards to opponents
   const maskPlayedEntry = (p: PlayedCard, idx: number): PlayedCard => {
-    if (!p.faceDown || state.seats[p.seat]?.id === viewerUserId) {
+    const isHiddenToViewer =
+      (p.faceDown || (p.tapada && !p.tapadaRevealed)) &&
+      state.seats[p.seat]?.id !== viewerUserId;
+    if (!isHiddenToViewer) {
       return p;
     }
     return {
