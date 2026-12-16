@@ -686,9 +686,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       {getRoleTag(mySeatIdx) && (
         <span className="text-[#9FB2A7]">· {getRoleTag(mySeatIdx)}</span>
       )}
-      {mySeat && (
-        <span className="font-mono-tabular text-[#A7F3D0]">· Env: {mySeat.envidoPoints}</span>
-      )}
       {(mySeat?.hasFlor || mySeat?.florState === 'burned') && (
         <span
           className={`font-semibold ${
@@ -702,15 +699,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           {mySeat.florState === 'burned'
             ? '· Flor quemada'
             : mySeat.florState === 'settled'
-              ? `· Flor resuelta (${mySeat.florPoints})`
-              : `· Flor (${mySeat.florPoints})${
-                  mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''
-                }`}
-        </span>
-      )}
-      {is2v2 && mySeat?.peekedPartnerCard && (
-        <span className="text-[#CBD8D1]">
-          · 1.ª comp: {formatCardName(mySeat.peekedPartnerCard, state.vira)}
+              ? '· Flor resuelta'
+              : `· Flor${mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''}`}
         </span>
       )}
     </div>
@@ -1685,8 +1675,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     state.phase === 'DEALING_PEEK' && mySeat?.peekedPartnerCard ? (
       <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[#34D399]/40 bg-[#0F3323]/95 px-2.5 py-1.5 shadow-lg">
         <span className="text-[10px] sm:text-xs text-[#E3ECE7]">
-          <strong className="text-[#34D399]">Comp ({partnerSeatObj?.name}):</strong>{' '}
-          {formatCardName(mySeat.peekedPartnerCard, state.vira)}
+          Mira la 1.ª carta de <strong className="text-[#34D399]">{partnerSeatObj?.name}</strong>
         </span>
         <button
           type="button"
@@ -2062,7 +2051,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           </div>
 
-          {/* 2. MIDDLE 2v2 ZONE: LEFT SEAT + RIGHT SEAT (both follow La Gocha: unplayed outer side, played in front towards center) */}
+          {/* 2. MIDDLE 2v2 ZONE: LEFT SEAT + RIGHT SEAT (Mazo y Vira siempre a la derecha del repartidor) */}
           <div
             className={`w-full shrink-0 ${
               isMobilePortrait
@@ -2072,17 +2061,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                 : 'flex items-center justify-between gap-2 sm:gap-5'
             }`}
           >
-            {/* Left Seat (+3 counter-clockwise) */}
+            {/* Left Seat (+3 counter-clockwise, facing right -> dealer's right is below) */}
             {is2v2 && leftSeatIdx !== null ? (
               <div className="flex flex-col items-start sm:items-center gap-1">
                 <div className="flex flex-row items-center justify-start gap-1.5 sm:gap-3">
-                  {!isMobilePortrait && state.dealerSeat === leftSeatIdx && (
-                    <DealerDeckWithVira vira={state.vira} size="xs" />
-                  )}
                   {renderOpponentSeat(leftSeatIdx, 'left')}
                   {renderPlayedStack(leftSeatIdx, isCompactPortrait)}
                 </div>
-                {isMobilePortrait && state.dealerSeat === leftSeatIdx && (
+                {state.dealerSeat === leftSeatIdx && (
                   <DealerDeckWithVira vira={state.vira} size="xs" className="self-start ml-1" />
                 )}
               </div>
@@ -2097,19 +2083,16 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             )}
 
-            {/* Right Seat (+1 counter-clockwise) */}
+            {/* Right Seat (+1 counter-clockwise, facing left -> dealer's right is above) */}
             {is2v2 && rightSeatIdx !== null ? (
-              <div className="flex flex-col items-start sm:items-center gap-1">
+              <div className="flex flex-col items-end sm:items-center gap-1">
+                {state.dealerSeat === rightSeatIdx && (
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="self-end mr-1" />
+                )}
                 <div className="flex flex-row items-center justify-end gap-1.5 sm:gap-3 w-full">
-                  {!isMobilePortrait && state.dealerSeat === rightSeatIdx && (
-                    <DealerDeckWithVira vira={state.vira} size="xs" />
-                  )}
                   {renderPlayedStack(rightSeatIdx, isCompactPortrait)}
                   {renderOpponentSeat(rightSeatIdx, 'right')}
                 </div>
-                {isMobilePortrait && state.dealerSeat === rightSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" className="self-start ml-1" />
-                )}
               </div>
             ) : (
               <div className="w-8 sm:w-20" />
@@ -2142,13 +2125,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             )}
 
             {isLandscape && isCompactHeight ? (
-              /* LANDSCAPE / HORIZONTAL COMPACT PHONE TRAY: Vira + Your Played Stack + Hand + Buttons in ONE sleek strip */
+              /* LANDSCAPE / HORIZONTAL COMPACT PHONE TRAY: Your Played Stack + Vira (to dealer's right) + Hand + Buttons */
               <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0B2117]/92 px-2.5 py-1.5 backdrop-blur-xs">
                 <div className="flex items-center gap-2 shrink-0">
+                  {renderPlayedStack(mySeatIdx, true)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira vira={state.vira} size="xs" />
                   )}
-                  {renderPlayedStack(mySeatIdx, true)}
                 </div>
 
                 <div className="flex flex-col items-center gap-1 shrink-0">
@@ -2181,15 +2164,15 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             ) : (
               <>
-                {/* In front of player: Vira/Mazo to the LEFT of the dealer + Played stack */}
+                {/* In front of player: Played stack + Vira/Mazo to the RIGHT of the dealer */}
                 <div className="flex items-center justify-center gap-4 sm:gap-10">
+                  {renderPlayedStack(mySeatIdx, isCompactPortrait)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira
                       vira={state.vira}
                       size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
                     />
                   )}
-                  {renderPlayedStack(mySeatIdx, isCompactPortrait)}
                 </div>
 
                 {/* Bottom Unplayed Hand Tray (guaranteed to fit 100% inside portrait viewport without clipping) */}
