@@ -791,8 +791,8 @@ export function decideBotAction(
   // 5. Active Turn Actions
   if (state.turnSeat !== botSeat) return null;
 
-  // Mandatory Flor A Ley before playing 2nd card (only if Flor wasn't already resolved in Baza 1)
-  if (state.bazaIndex === 1 && !state.florResolved && bot.florState === 'hidden_for_ley') {
+  // Mandatory Flor A Ley before playing 2nd card (even if partner already sang Flor in Baza 1)
+  if (state.bazaIndex === 1 && bot.florState === 'hidden_for_ley') {
     return { type: 'sing_flor_ley' };
   }
 
@@ -990,15 +990,20 @@ export function decideBotAction(
     trucoStrength >= 22 &&
     trucoStrength < 58 &&
     Math.random() <
-      persona.trucoBluffRate * (wonBaza1 || seen.oppFaceDownCount > 0 ? 0.95 : 0.45);
+      persona.trucoBluffRate *
+        (state.bazaIndex === 0 ? 0.12 : wonBaza1 || seen.oppFaceDownCount > 0 ? 0.95 : 0.45);
 
   const partnerAdjustedThreshold =
     partner && !partner.isBot && partnerProfile.aggression_score < 0.38
-      ? 64
+      ? 72
       : partner && !partner.isBot && partnerProfile.aggression_score > 0.65
-        ? 76
-        : 70;
+        ? 80
+        : 76;
   const trucoThreshold = partnerAdjustedThreshold + persona.aggressionBias;
+  const meetsStrengthToCall =
+    state.bazaIndex === 0
+      ? trucoStrength >= trucoThreshold + 10 && (maxBotPower >= 85 || seen.seenCardBonus >= 8)
+      : trucoStrength >= trucoThreshold;
 
   const canAttemptTruco =
     !state.pendingTruco &&
@@ -1032,7 +1037,7 @@ export function decideBotAction(
       humanSaidYesTruco ||
       (!holdingMonsterToBait &&
         ((state.trucoLevel === 0 &&
-          (trucoStrength >= trucoThreshold ||
+          (meetsStrengthToCall ||
             (wonBaza1 && trucoStrength >= 54) ||
             (baza1Parda && maxBotPower >= 85))) ||
           (state.trucoLevel > 0 && state.trucoLevel < 3 && trucoStrength >= 78 && wonBaza1) ||
@@ -1274,7 +1279,7 @@ function chooseBotCard(
     return {
       card: sortedAsc[0],
       faceDown: canPlayFaceDown,
-      sayText: 'Tengo que venir',
+      sayText: 'Tengo que ir',
     };
   }
 

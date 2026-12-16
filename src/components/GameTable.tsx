@@ -330,7 +330,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const canSingFlorLey =
     state.phase === 'PLAYING' &&
     state.bazaIndex === 1 &&
-    !state.florResolved &&
     state.turnSeat === mySeatIdx &&
     mySeat?.playedCards.length === 1 &&
     mySeat?.florState === 'hidden_for_ley' &&

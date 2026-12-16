@@ -762,26 +762,33 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
   const order = getSeatOrderFromMano(state.manoSeat, state.seats.length);
 
   // Determine teams with valid active Flor (burned, settled-by-decline, or un-sung Pie Flor are NEVER paid again)
-  const activeFlorSeats =
-    state.florResolved && !state.acceptedFlor
-      ? []
-      : state.seats.filter(
-          (s) =>
-            s.hasFlor &&
-            (s.florState === 'sung_entrada' ||
-              s.florState === 'sung_ley' ||
-              (state.bazaIndex === 0 &&
-                s.florState === 'hidden_for_ley' &&
-                s.seat !== state.dealerSeat))
-        );
+  const activeFlorSeats = state.seats.filter(
+    (s) =>
+      s.hasFlor &&
+      (s.florState === 'sung_entrada' ||
+        s.florState === 'sung_ley' ||
+        (state.bazaIndex === 0 &&
+          s.florState === 'hidden_for_ley' &&
+          s.seat !== state.dealerSeat))
+  );
   const team0FlorSeats = activeFlorSeats.filter((s) => s.team === 0);
   const team1FlorSeats = activeFlorSeats.filter((s) => s.team === 1);
   const team0HasFlor = team0FlorSeats.length > 0;
   const team1HasFlor = team1FlorSeats.length > 0;
 
   if (team0HasFlor || team1HasFlor) {
+    const buildFlorEntry = (s: PlayerSeat, points: number, isWinner: boolean): RevealedEnviteEntry => ({
+      kind: 'flor',
+      seat: s.seat,
+      name: s.name,
+      team: s.team,
+      points,
+      cards: [...s.playedCards.map((p) => p.card), ...s.hand],
+      isWinner,
+    });
+
     if (team0HasFlor && team1HasFlor) {
-      // Both teams have Flor -> Mano presents first; second team only shows if strictly higher ("Son buenas" otherwise)
+      // Both teams have Flor -> Mano's team presents best Flor first; higher Flor wins and ALL Flores of winning team are paid!
       let best0 = -1;
       let bestSeat0 = team0FlorSeats[0].seat;
       let best1 = -1;
@@ -811,32 +818,30 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
       const bestFlor = secondBeatFirst ? secondScore : firstScore;
       const loserFlor = secondBeatFirst ? firstScore : secondScore;
 
-      const buildFlorEntry = (s: PlayerSeat, points: number, isWinner: boolean): RevealedEnviteEntry => ({
-        kind: 'flor',
-        seat: s.seat,
-        name: s.name,
-        team: s.team,
-        points,
-        cards: [...s.playedCards.map((p) => p.card), ...s.hand],
-        isWinner,
-      });
+      const winningTeamFlorSeats = (winnerTeam === 0 ? team0FlorSeats : team1FlorSeats)
+        .slice()
+        .sort((a, b) => b.florPoints - a.florPoints);
+      const extraTeammateFlores = Math.max(0, winningTeamFlorSeats.length - 1);
 
       const revealedEnvites: RevealedEnviteEntry[] = secondBeatFirst
         ? [
             buildFlorEntry(firstSeat, firstScore, false),
-            buildFlorEntry(secondSeat, secondScore, true),
+            ...winningTeamFlorSeats.map((ws) => buildFlorEntry(ws, ws.florPoints, true)),
           ]
-        : [buildFlorEntry(firstSeat, firstScore, true)];
+        : winningTeamFlorSeats.map((ws) => buildFlorEntry(ws, ws.florPoints, true));
 
       const faltaPts = calculateFaltaPoints(state.scores);
       const isFalta = Boolean(state.acceptedFlor?.isFalta || state.acceptedEnvido?.isFalta);
       const baseFlorStake = state.acceptedFlor ? state.acceptedFlor.stake : 3;
       const envidoExtra = state.acceptedEnvido ? state.acceptedEnvido.stake : 0;
-      const totalPts = isFalta ? faltaPts : baseFlorStake + envidoExtra;
+      const totalPts = isFalta
+        ? faltaPts
+        : baseFlorStake + envidoExtra + extraTeammateFlores * 3;
+      const extraNote = extraTeammateFlores > 0 ? ` + ${extraTeammateFlores} Flor de compañero` : '';
       const label =
         envidoExtra > 0
-          ? `Flor con Envido (${bestFlor} vs ${loserFlor} pts)`
-          : `Flor (${bestFlor} vs ${loserFlor} pts)`;
+          ? `Flor con Envido (${bestFlor} vs ${loserFlor} pts${extraNote})`
+          : `Flor (${bestFlor} vs ${loserFlor} pts${extraNote})`;
 
       state.florResolved = true;
       state.envidoResolved = true;
@@ -848,42 +853,36 @@ function resolveDeferredEnvitesAtHandEnd(room: InternalRoom): {
         revealedEnvites,
       };
     } else {
-      // Only one team has Flor -> Flor wins and cancels ordinary Envido
+      // Only one team has Flor -> Flor wins and cancels ordinary Envido; if both teammates have Flor, pay BOTH!
       const winnerTeam: TeamId = team0HasFlor ? 0 : 1;
-      const winningSeats = team0HasFlor ? team0FlorSeats : team1FlorSeats;
-      let winnerSeat = winningSeats[0];
-      for (const ws of winningSeats) {
-        if (ws.florPoints > winnerSeat.florPoints) winnerSeat = ws;
-      }
-      const bestFlor = winnerSeat.florPoints;
-      const pts = state.acceptedFlor
-        ? state.acceptedFlor.isFalta
-          ? calculateFaltaPoints(state.scores)
-          : state.acceptedFlor.stake
-        : 3;
+      const winningSeats = (team0HasFlor ? team0FlorSeats : team1FlorSeats)
+        .slice()
+        .sort((a, b) => b.florPoints - a.florPoints);
+      const bestFlor = winningSeats[0].florPoints;
+      const extraTeammateFlores = Math.max(0, winningSeats.length - 1);
+      const isFalta = Boolean(state.acceptedFlor?.isFalta);
+      const baseStake = state.acceptedFlor ? state.acceptedFlor.stake : 3;
+      const pts = isFalta
+        ? calculateFaltaPoints(state.scores)
+        : baseStake + extraTeammateFlores * 3;
 
       if (state.acceptedEnvido) {
         addLog(room, `La Flor (${bestFlor} pts) supera y anula el Envido ordinario.`);
       }
 
+      const label =
+        winningSeats.length > 1
+          ? `${winningSeats.length} Flores de Equipo (${winningSeats.map((s) => `${s.florPoints} pts`).join(' y ')})`
+          : `Flor (${bestFlor} pts)`;
+
       state.florResolved = true;
       state.envidoResolved = true;
       state.acceptedFlor = null;
       state.acceptedEnvido = null;
-      const matchEnded = awardPoints(room, winnerTeam, pts, `Flor (${bestFlor} pts)`);
+      const matchEnded = awardPoints(room, winnerTeam, pts, label);
       return {
         matchEnded,
-        revealedEnvites: [
-          {
-            kind: 'flor',
-            seat: winnerSeat.seat,
-            name: winnerSeat.name,
-            team: winnerSeat.team,
-            points: bestFlor,
-            cards: [...winnerSeat.playedCards.map((p) => p.card), ...winnerSeat.hand],
-            isWinner: true,
-          },
-        ],
+        revealedEnvites: winningSeats.map((ws) => buildFlorEntry(ws, ws.florPoints, true)),
       };
     }
   }
@@ -1136,13 +1135,6 @@ function acceptFlorWithoutRevealing(room: InternalRoom, acceptingSeatIdx: number
     (acceptingSeat.florState === 'available' || acceptingSeat.florState === 'hidden_for_ley')
   ) {
     acceptingSeat.florState = state.bazaIndex === 1 ? 'sung_ley' : 'sung_entrada';
-  }
-  for (const s of state.seats) {
-    if (s.florState === 'hidden_for_ley' || s.florState === 'available') {
-      s.florState = 'settled';
-      s.leyEnvidoAmount = 0;
-      s.leyEnvidoIsFalta = false;
-    }
   }
 
   state.acceptedFlor = {
@@ -1660,9 +1652,7 @@ function applyActionInternal(
 
     const questionText =
       action.queryType === 'vengo'
-        ? oppMax >= 0 && oppMax > teamMax
-          ? 'Tengo que ir, ¿vengo o no?'
-          : '¿Tengo que ir?'
+        ? '¿Voy?'
         : action.queryType === 'vengo_fallback'
           ? 'No puedo con algo mayor, ¿juego la mayor o paso?'
           : action.queryType === 'juego'
@@ -1961,7 +1951,12 @@ function applyActionInternal(
 
   // Flor de Entrada (Baza 1 before playing first card; once Flor is sung, ordinary Envido is cancelled)
   if (action.type === 'sing_flor_entrada') {
-    if (!seat.hasFlor || seat.playedCards.length > 0 || state.bazaIndex !== 0) {
+    if (
+      !seat.hasFlor ||
+      seat.florState !== 'available' ||
+      seat.playedCards.length > 0 ||
+      state.bazaIndex !== 0
+    ) {
       return { ok: false, error: 'No puedes cantar Flor de Entrada ahora' };
     }
     seat.florState = 'sung_entrada';
@@ -1974,7 +1969,13 @@ function applyActionInternal(
 
     const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
     const oppHasFlor = state.seats.some(
-      (s) => s.team === oppTeam && !s.folded && s.hasFlor && s.florState !== 'none'
+      (s) =>
+        s.team === oppTeam &&
+        !s.folded &&
+        s.hasFlor &&
+        s.florState !== 'none' &&
+        s.florState !== 'settled' &&
+        s.florState !== 'burned'
     );
     const faltaPts = calculateFaltaPoints(state.scores);
     const isFalta = Boolean(action.isFalta);
@@ -1989,7 +1990,17 @@ function applyActionInternal(
           ? `¡Tengo Flor y ${rawEnvido} más!`
           : '¡Flor!';
 
-    if (oppHasFlor) {
+    if (state.florResolved && state.acceptedFlor) {
+      state.acceptedFlor.bothHaveFlor =
+        state.acceptedFlor.bothHaveFlor ||
+        state.seats.some(
+          (s) =>
+            s.team === oppTeam &&
+            !s.folded &&
+            s.hasFlor &&
+            (s.florState === 'sung_entrada' || s.florState === 'sung_ley')
+        );
+    } else if (oppHasFlor && !state.pendingFlor) {
       const envidoAmt = isFalta ? Math.max(1, faltaPts - 3) : rawEnvido;
       const currentStake = isFalta ? faltaPts : 3 + rawEnvido;
       state.pendingFlor = {
@@ -2003,7 +2014,7 @@ function applyActionInternal(
         isFalta,
         extraEnvidoStake: hasExtraEnvido ? envidoAmt : undefined,
       };
-    } else {
+    } else if (!state.pendingFlor) {
       state.acceptedFlor = {
         stake: 3,
         isFalta: false,
@@ -2012,13 +2023,6 @@ function applyActionInternal(
         bothHaveFlor: false,
       };
       state.florResolved = true;
-      for (const s of state.seats) {
-        if (s.florState === 'hidden_for_ley' || s.florState === 'available') {
-          s.florState = 'settled';
-          s.leyEnvidoAmount = 0;
-          s.leyEnvidoIsFalta = false;
-        }
-      }
       if (room.savedPendingTruco) {
         state.pendingTruco = room.savedPendingTruco;
         room.savedPendingTruco = null;
@@ -2111,9 +2115,27 @@ function applyActionInternal(
     const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
     const prevStake = state.acceptedFlor ? state.acceptedFlor.stake : 3;
     const oppHasFlor = state.seats.some(
-      (s) => s.team === oppTeam && !s.folded && s.hasFlor && s.florState !== 'none'
+      (s) =>
+        s.team === oppTeam &&
+        !s.folded &&
+        s.hasFlor &&
+        s.florState !== 'none' &&
+        s.florState !== 'settled' &&
+        s.florState !== 'burned'
     );
-    if (oppHasFlor) {
+    if (state.florResolved && state.acceptedFlor) {
+      seat.leyEnvidoAmount = 0;
+      seat.leyEnvidoIsFalta = false;
+      state.acceptedFlor.bothHaveFlor =
+        state.acceptedFlor.bothHaveFlor ||
+        state.seats.some(
+          (s) =>
+            s.team === oppTeam &&
+            !s.folded &&
+            s.hasFlor &&
+            (s.florState === 'sung_entrada' || s.florState === 'sung_ley')
+        );
+    } else if (oppHasFlor && !state.pendingFlor) {
       const myQueuedAmt = seat.leyEnvidoAmount || 0;
       const myQueuedFalta = Boolean(seat.leyEnvidoIsFalta);
       const oppQueuedSeat = state.seats.find(
@@ -2166,7 +2188,7 @@ function applyActionInternal(
           isALey: true,
         };
       }
-    } else {
+    } else if (!state.pendingFlor) {
       seat.leyEnvidoAmount = 0;
       seat.leyEnvidoIsFalta = false;
       state.acceptedFlor = {
@@ -2212,14 +2234,21 @@ function applyActionInternal(
         error: 'Una Flor sin envite de 3 pts se acepta o se sube; solo puedes decir «la mía es chica» si envidan la Flor',
       };
     }
-    const { calledByTeam, declineStake } = state.pendingFlor;
+    const { calledByTeam, calledBySeat, declineStake } = state.pendingFlor;
     state.florResolved = true;
     state.pendingFlor = null;
     for (const s of state.seats) {
-      if (s.florState === 'hidden_for_ley' || s.florState === 'available') {
-        s.florState = 'settled';
-        s.leyEnvidoAmount = 0;
-        s.leyEnvidoIsFalta = false;
+      if (s.team === seat.team || s.seat === calledBySeat) {
+        if (
+          s.florState === 'hidden_for_ley' ||
+          s.florState === 'available' ||
+          s.florState === 'sung_entrada' ||
+          s.florState === 'sung_ley'
+        ) {
+          s.florState = 'settled';
+          s.leyEnvidoAmount = 0;
+          s.leyEnvidoIsFalta = false;
+        }
       }
     }
     addBubble(room, seatIdx, 'No quiero, la mía es chica', 'canto');
@@ -2720,8 +2749,8 @@ function applyActionInternal(
       return { ok: false, error: 'No es tu turno' };
     }
 
-    // If player reserved Flor A Ley in Baza 1 and plays their 2nd card WITHOUT singing Flor first (and Flor wasn't already resolved in Baza 1) -> BURN it!
-    if (state.bazaIndex === 1 && !state.florResolved && seat.florState === 'hidden_for_ley') {
+    // If player reserved Flor A Ley in Baza 1 and plays their 2nd card WITHOUT singing Flor first -> BURN it!
+    if (state.bazaIndex === 1 && seat.florState === 'hidden_for_ley') {
       seat.florState = 'burned';
       seat.hasFlor = false;
       seat.leyEnvidoAmount = 0;
