@@ -625,12 +625,8 @@ export default function App() {
   const handleToggleMute = () => {
     const next = !muted;
     soundFx.muted = next;
-    if (next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
-      }
+    if (next) {
+      soundFx.stopSpeech();
     }
     setMuted(next);
   };

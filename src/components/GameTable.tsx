@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Flag,
+  Layers,
   LogOut,
   MessageSquare,
   Plus,
@@ -14,6 +15,7 @@ import {
   User,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   calculateFaltaPoints,
@@ -53,8 +55,8 @@ interface GameTableProps {
 const TABLE_FELT_BG = '/trukings/src/assets/images/table_felt_surface_1796098079048.jpg';
 
 /**
- * Renders La Vira face-up clearly separated from the remainder of the dealing deck ("el mazo"),
- * so its rank and suit are completely unobstructed. Placed to the right of the dealer.
+ * Renders La Vira horizontally underneath the dealing deck ("el mazo"),
+ * sticking out to the right of the mazo to form a clear "T" silhouette.
  */
 function DealerDeckWithVira({
   vira,
@@ -67,31 +69,41 @@ function DealerDeckWithVira({
 }) {
   if (!vira) return null;
 
-  const viraSize = size === 'xs' ? 'sm' : 'md';
+  const isCompact = size === 'xs';
+  const viraSize = isCompact ? 'sm' : 'play';
 
   return (
     <div
-      className={`relative inline-flex items-center select-none shrink-0 ${className}`}
-      title="El mazo sobre la vira"
+      className={`relative inline-flex items-center justify-start select-none shrink-0 ${
+        isCompact ? 'h-[84px] w-[108px]' : 'h-[100px] w-[132px]'
+      } ${className}`}
+      title="Mazo sobre la Vira (en T hacia la derecha)"
     >
-      <div className="relative flex items-center">
-        <div className="relative z-0">
+      {/* Vira underneath, rotated 90° so its right side sticks out to the right of the Mazo */}
+      <div
+        className={`absolute top-1/2 -translate-y-1/2 z-0 ${
+          isCompact ? 'left-[26px]' : 'left-[32px]'
+        }`}
+      >
+        <div className="rotate-90 drop-shadow-md">
           <SpanishCard card={vira} vira={vira} size={viraSize} />
-          <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/90 px-1 py-0.5 text-[8px] font-bold text-[#F5C542] whitespace-nowrap border border-[#F5C542]/40 z-20">
-            Vira
-          </span>
         </div>
-        <div className="relative -ml-6 sm:-ml-8 z-10 drop-shadow-2xl">
-          <div className="relative">
-            <SpanishCard faceDown size={size} className="opacity-90" />
-            <div className="absolute inset-0 translate-x-1 translate-y-1">
-              <SpanishCard faceDown size={size} className="shadow-2xl" />
-            </div>
+        <span className="absolute -bottom-1 right-0 translate-x-1 rounded bg-[#0B2117]/95 px-1 py-0.5 text-[8px] font-bold text-[#F5C542] whitespace-nowrap border border-[#F5C542]/45 shadow z-20">
+          Vira
+        </span>
+      </div>
+
+      {/* Mazo vertical on top, left/stem of the T */}
+      <div className="absolute left-0 top-1/2 -translate-y-1/2 z-10 drop-shadow-2xl">
+        <div className="relative">
+          <SpanishCard faceDown size={size} className="opacity-95" />
+          <div className="absolute inset-0 translate-x-0.5 translate-y-0.5">
+            <SpanishCard faceDown size={size} className="shadow-2xl" />
           </div>
-          <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/90 px-1 py-0.5 text-[8px] font-medium text-[#BAC8C0] whitespace-nowrap border border-white/20 z-20">
-            Mazo
-          </span>
         </div>
+        <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-[#0B2117]/95 px-1 py-0.5 text-[8px] font-medium text-[#BAC8C0] whitespace-nowrap border border-white/20 z-20">
+          Mazo
+        </span>
       </div>
     </div>
   );
@@ -123,7 +135,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [partnerMenuOpen, setPartnerMenuOpen] = useState(false);
+  const [floatingActionsOpen, setFloatingActionsOpen] = useState(false);
   const [botPickerSeat, setBotPickerSeat] = useState<number | null>(null);
 
   const [horizontalMode, setHorizontalMode] = useState<boolean>(() => {
@@ -158,7 +170,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isLandscape = horizontalMode || !isPortraitViewport;
   const isCompactHeight = effectiveHeight < 520;
   const isMobilePortrait = !isLandscape && effectiveWidth < 640;
-  const isTallMobilePortrait = isMobilePortrait && effectiveHeight >= 780;
+  const isCompactPortrait = isMobilePortrait && effectiveHeight < 710;
+  const isTallMobilePortrait = isMobilePortrait && effectiveHeight >= 750;
   const isCompactTable = effectiveWidth < 640 || isCompactHeight;
 
   const toggleHorizontalMode = () => {
@@ -204,10 +217,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const rightSeatIdx = is2v2 ? (mySeatIdx + 1) % 4 : null;
   const leftSeatIdx = is2v2 ? (mySeatIdx + 3) % 4 : null;
 
-  const togglePartnerMenu = (force?: boolean) => {
-    setPartnerMenuOpen((prev) => {
+  const toggleFloatingActions = (force?: boolean) => {
+    setFloatingActionsOpen((prev) => {
       const next = typeof force === 'boolean' ? force : !prev;
-      if (next !== prev && is2v2 && state.phase === 'PLAYING' && partnerSeatObj?.isBot) {
+      if (next !== prev && is2v2 && state.phase === 'PLAYING' && partnerSeatObj?.isBot && !mySeat?.folded) {
         onSendAction({ type: 'hold_partner', hold: next });
       }
       return next;
@@ -230,7 +243,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   ]);
 
   useEffect(() => {
-    setPartnerMenuOpen(false);
+    setFloatingActionsOpen(false);
   }, [state.handNumber, state.phase]);
 
   // Track bubble arrival with client clock to prevent device-vs-server clock skew from hiding replies
@@ -370,13 +383,14 @@ export const GameTable: React.FC<GameTableProps> = ({
     const isPartner = is2v2 && seatIdx === partnerIdx;
     const isActiveTurn = state.phase === 'PLAYING' && state.turnSeat === seatIdx;
     const roleTag = getRoleTag(seatIdx);
+    const isSideSeat = position === 'left' || position === 'right';
 
     const bubblePositionClass =
       position === 'top'
-        ? 'top-full mt-1.5 left-1/2 -translate-x-1/2'
+        ? 'top-full mt-1 left-1/2 -translate-x-1/2'
         : position === 'left'
-          ? '-top-8 left-0'
-          : '-top-8 right-0';
+          ? '-top-7 left-0'
+          : '-top-7 right-0';
 
     return (
       <div
@@ -385,16 +399,16 @@ export const GameTable: React.FC<GameTableProps> = ({
             ? 'flex-row items-center gap-2'
             : 'flex-col items-center gap-0.5 sm:gap-1'
         } ${
-          position === 'left' || position === 'right'
-            ? isCompactTable
-              ? 'w-full max-w-[175px]'
-              : 'w-36 sm:w-44'
+          isSideSeat
+            ? isMobilePortrait
+              ? 'w-[76px] shrink-0'
+              : 'w-28 sm:w-36 shrink-0'
             : ''
         }`}
       >
         {bubble && (
           <div
-            className={`pointer-events-none absolute ${bubblePositionClass} z-40 w-max max-w-[220px] sm:max-w-[250px] whitespace-normal text-center leading-tight rounded-lg px-2.5 py-1 text-[11px] font-bold shadow-2xl ${
+            className={`pointer-events-none absolute ${bubblePositionClass} z-40 w-max max-w-[200px] sm:max-w-[240px] whitespace-normal text-center leading-tight rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-bold shadow-2xl ${
               bubble.kind === 'query' || bubble.kind === 'reply'
                 ? 'border border-[#38BDF8]/75 bg-[#0C2736] text-[#E0F2FE]'
                 : 'border border-[#F5C542]/75 bg-[#2B1D0A] text-[#FDE68A]'
@@ -405,205 +419,49 @@ export const GameTable: React.FC<GameTableProps> = ({
         )}
 
         <div className="relative flex flex-col items-center gap-0.5">
-          {isPartner && state.phase === 'PLAYING' && !s.folded && !mySeat?.folded ? (
-            <button
-              type="button"
-              onClick={() => togglePartnerMenu()}
-              title="Tocar para pausar a tu compañero y enviar señas o consultas"
-              className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] sm:text-xs cursor-pointer transition-colors ${
-                partnerMenuOpen || state.partnerHoldTeams?.[myTeam]
-                  ? 'border-[#38BDF8] bg-[#0E2A38] text-[#E0F2FE]'
-                  : isActiveTurn
-                    ? 'border-[#F5C542] bg-[#213E2C] text-[#F5C542] hover:bg-[#2A4E38]'
-                    : 'border-[#34D399]/55 bg-[#123524]/95 text-[#A7F3D0] hover:bg-[#194731]'
-              }`}
+          <div
+            className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] sm:text-xs ${
+              isActiveTurn
+                ? 'border-[#F5C542] bg-[#213E2C] text-[#F5C542]'
+                : isPartner
+                  ? 'border-[#34D399]/50 bg-[#123524]/95 text-[#A7F3D0]'
+                  : 'border-white/15 bg-[#0D2318]/90 text-[#E3ECE7]'
+            }`}
+          >
+            {s.isBot ? (
+              <BotAvatar personalityId={s.botPersonalityId} size="xs" />
+            ) : isPartner ? (
+              <User className="h-3 w-3 shrink-0" />
+            ) : null}
+            <span
+              className={`${
+                isSideSeat && isMobilePortrait
+                  ? 'max-w-[54px]'
+                  : 'max-w-[74px] sm:max-w-[100px]'
+              } truncate font-semibold`}
             >
-              {s.isBot ? (
-                <BotAvatar personalityId={s.botPersonalityId} size="xs" />
-              ) : (
-                <User className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span className="max-w-[78px] sm:max-w-[105px] truncate font-semibold">
-                {s.name || 'Compañero'}
-              </span>
-              <MessageSquare className="h-2.5 w-2.5 shrink-0 text-[#38BDF8]" />
-              {isActiveTurn && <span className="text-[9px] font-bold">· ●</span>}
-            </button>
-          ) : (
-            <div
-              className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] sm:text-xs ${
-                isActiveTurn
-                  ? 'border-[#F5C542] bg-[#213E2C] text-[#F5C542]'
-                  : isPartner
-                    ? 'border-[#34D399]/35 bg-[#112D20]/90 text-[#A7F3D0]'
-                    : 'border-white/15 bg-[#0D2318]/90 text-[#E3ECE7]'
-              }`}
-            >
-              {s.isBot && <BotAvatar personalityId={s.botPersonalityId} size="xs" />}
-              <span className="max-w-[74px] sm:max-w-[100px] truncate font-semibold">
-                {s.name || 'Libre'}
-              </span>
-              {!s.isBot && s.id && !s.connected && (
-                <span className="text-[9px] text-amber-300">· Off</span>
-              )}
-              {isActiveTurn && <span className="text-[9px] font-bold">· ●</span>}
-            </div>
-          )}
-
-          {/* Partner Signals & Queries Popover anchored to Partner's Icon/Name */}
-          {isPartner && partnerMenuOpen && state.phase === 'PLAYING' && !mySeat?.folded && (
-            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-50 w-64 rounded-xl border border-[#38BDF8]/55 bg-[#0B232E]/98 p-2.5 shadow-2xl space-y-2">
-              <div className="flex items-center justify-between border-b border-white/10 pb-1 text-[10px] font-semibold text-[#BAE6FD]">
-                <span>Señales a {s.name}</span>
-                <button
-                  type="button"
-                  onClick={() => togglePartnerMenu(false)}
-                  className="rounded px-1 text-[#CBD8D1] hover:text-white"
-                >
-                  ✕
-                </button>
-              </div>
-              {s.isBot && (
-                <div className="rounded bg-[#0E2E3E]/90 px-2 py-0.5 text-center text-[10px] font-medium text-[#7DD3FC]">
-                  En espera hasta recibir tu seña
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSendAction({ type: 'ask_query', queryType: 'juego' });
-                    setPartnerMenuOpen(false);
-                  }}
-                  className="rounded-md border border-[#38BDF8]/45 bg-[#0E2E3E] px-2 py-1.5 text-[11px] font-semibold text-[#E0F2FE] hover:bg-[#144056]"
-                >
-                  {state.pendingTruco?.awaitingTeam === myTeam ? '¿Qué tienes?' : '¿Voy?'}
-                </button>
-                <button
-                  type="button"
-                  disabled={state.envidoResolved || state.bazaIndex !== 0}
-                  onClick={() => {
-                    onSendAction({ type: 'ask_query', queryType: 'envido' });
-                    setPartnerMenuOpen(false);
-                  }}
-                  className="rounded-md border border-[#38BDF8]/45 bg-[#0E2E3E] px-2 py-1.5 text-[11px] font-semibold text-[#E0F2FE] hover:bg-[#144056] disabled:opacity-35"
-                >
-                  ¿Envite?
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSendAction({ type: 'send_directive', directive: 'voy' });
-                    setPartnerMenuOpen(false);
-                  }}
-                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
-                    state.teamDirectives[myTeam] === 'voy'
-                      ? 'border-[#34D399] bg-[#134E36] text-[#A7F3D0]'
-                      : 'border-[#34D399]/40 bg-[#0F3323] text-[#A7F3D0] hover:bg-[#14432E]'
-                  }`}
-                >
-                  Voy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSendAction({ type: 'send_directive', directive: 'juega_pequeno' });
-                    setPartnerMenuOpen(false);
-                  }}
-                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
-                    state.teamDirectives[myTeam] === 'juega_pequeno'
-                      ? 'border-[#F5C542] bg-[#362609] text-[#FDE68A]'
-                      : 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
-                  }`}
-                >
-                  Juega bajo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSendAction({ type: 'send_directive', directive: 'juega_alto' });
-                    setPartnerMenuOpen(false);
-                  }}
-                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
-                    state.teamDirectives[myTeam] === 'juega_alto'
-                      ? 'border-[#F5C542] bg-[#362609] text-[#FDE68A]'
-                      : 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
-                  }`}
-                >
-                  Juega alto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSendAction({ type: 'send_directive', directive: 'pasa' });
-                    setPartnerMenuOpen(false);
-                  }}
-                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
-                    state.teamDirectives[myTeam] === 'pasa'
-                      ? 'border-[#F5C542] bg-[#362609] text-[#FDE68A]'
-                      : 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
-                  }`}
-                >
-                  Juega pasando
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-1.5">
-                {(
-                  [
-                    ['pega_truco', state.pendingTruco ? 'Sube Truco' : 'Pega Truco'],
-                    ['pega_truco_alto', 'Truco y Alto'],
-                    ['pega_truco_pequeno', 'Truco y Bajo'],
-                    ['pega_truco_pasa', 'Truco y Pasa'],
-                    ['ven', '¡Ven! (Juega fuerte)'],
-                    ['no_truco', 'Calma, no cantes Truco'],
-                    ['no_envido', 'Calma, no envídes'],
-                  ] as const
-                ).map(([dir, label]) => {
-                  const trucoBlocked =
-                    (dir.startsWith('pega_truco') &&
-                      (state.trucoLevel >= 4 ||
-                        Boolean(state.pendingTruco && state.pendingTruco.awaitingTeam !== myTeam) ||
-                        (!state.pendingTruco && state.trucoLevel > 0 && state.trucoOwnerTeam !== myTeam)));
-                  return (
-                    <button
-                      key={dir}
-                      type="button"
-                      disabled={trucoBlocked}
-                      onClick={() => {
-                        onSendAction({ type: 'send_directive', directive: dir });
-                        setPartnerMenuOpen(false);
-                      }}
-                      className={`rounded-md border px-2 py-1.5 text-[11px] font-bold disabled:opacity-35 ${
-                        state.teamDirectives[myTeam] === dir
-                          ? 'border-[#F5C542] bg-[#4D3710] text-[#FDE68A]'
-                          : dir === 'no_truco' || dir === 'no_envido'
-                            ? 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
-                            : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+              {s.name || 'Libre'}
+            </span>
+            {!s.isBot && s.id && !s.connected && (
+              <span className="text-[9px] text-amber-300">· Off</span>
+            )}
+            {isActiveTurn && <span className="text-[9px] font-bold">· ●</span>}
+          </div>
 
           {roleTag && (
             <span className="text-[9px] leading-none font-medium text-[#BAC8C0]">{roleTag}</span>
           )}
         </div>
 
-        {/* Hidden cards (compact xxs on mobile/landscape, peeking partner card if DEALING_PEEK) */}
+        {/* Unplayed cards placed next to the player's badge (like La Gocha) */}
         {s.hand.length > 0 && (
           <div
             className={`flex items-center justify-center ${
-              isCompactTable ? '-space-x-3.5' : '-space-x-3'
+              isSideSeat && isMobilePortrait
+                ? '-space-x-4'
+                : isCompactTable
+                  ? '-space-x-3.5'
+                  : '-space-x-3'
             }`}
           >
             {s.hand.map((card, idx) => {
@@ -636,7 +494,6 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   /**
    * Renders a player's persistent played-card stack directly in front of their seat.
-   * Uses larger 'play' cards on desktop and tall mobile viewports for clear visibility.
    */
   const renderPlayedStack = (seatIdx: number, compact = false) => {
     const s = state.seats[seatIdx];
@@ -645,23 +502,32 @@ export const GameTable: React.FC<GameTableProps> = ({
     const useXs = isCompactHeight || (compact && isCompactHeight);
     const usePlayLg = !useXs && (!isCompactTable || isTallMobilePortrait);
     const cardSize = useXs ? 'xs' : usePlayLg ? 'play' : 'sm';
-    const stepY = useXs ? 12 : 14;
-    const stepX = state.phase === 'HAND_REVIEW' ? (useXs ? 10 : usePlayLg ? 14 : 12) : useXs ? 3 : 5;
+    const stepY = useXs ? 9 : compact ? 9 : 12;
+    const stepX =
+      state.phase === 'HAND_REVIEW'
+        ? useXs
+          ? 8
+          : usePlayLg
+            ? 12
+            : 10
+        : useXs
+          ? 3
+          : 4;
 
     return (
-      <div className="flex flex-col items-center">
+      <div className="flex flex-col items-center shrink-0">
         <div
           className={`relative flex items-start justify-center ${
             useXs
-              ? 'h-[104px] w-[60px]'
+              ? 'h-[94px] w-[56px]'
               : usePlayLg
-                ? 'h-[148px] w-[96px] sm:h-[162px] sm:w-[108px]'
-                : 'h-[126px] w-[72px]'
+                ? 'h-[138px] w-[88px] sm:h-[150px] sm:w-[98px]'
+                : 'h-[112px] w-[68px]'
           }`}
         >
           {s.playedCards.length === 0 ? (
             <div
-              className={`mt-1 flex items-center justify-center rounded-md border border-dashed border-white/15 bg-black/15 text-[10px] text-[#9FB2A7]/65 ${
+              className={`flex items-center justify-center rounded-md border border-dashed border-white/15 bg-black/15 text-[10px] text-[#9FB2A7]/65 ${
                 useXs
                   ? 'h-[78px] w-[52px]'
                   : usePlayLg
@@ -776,6 +642,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       pendingFlorForMe ||
       pendingEnvidoForMe ||
       pendingTrucoForMe ||
+      pendingPrivoForMe ||
       (selectedCardId && !myPlayedCardBlocked)
   );
 
@@ -821,18 +688,20 @@ export const GameTable: React.FC<GameTableProps> = ({
     </div>
   );
 
-  // Reusable Hand Cards (uses large cards on portrait phones with tall viewports)
+  // Reusable Hand Cards (scaled dynamically to guarantee zero vertical clipping)
   const handCardSize = isCompactHeight
     ? 'sm'
     : isMobilePortrait
-      ? isTallMobilePortrait && effectiveWidth >= 370
+      ? effectiveHeight >= 740 && effectiveWidth >= 370
         ? 'lg'
-        : 'md'
+        : effectiveHeight >= 590
+          ? 'md'
+          : 'sm'
       : 'lg';
   const playerHandRow = (
     <div
       className={`flex items-center justify-center ${
-        isCompactHeight ? 'gap-2.5' : isMobilePortrait ? 'gap-3 sm:gap-4' : 'gap-4'
+        isCompactHeight ? 'gap-2' : isMobilePortrait ? 'gap-2.5 sm:gap-4' : 'gap-4'
       }`}
     >
       {mySeat?.hand.map((card) => (
@@ -855,6 +724,118 @@ export const GameTable: React.FC<GameTableProps> = ({
     </div>
   );
 
+  // Unified Partner Signals & Queries Panel (consolidated inside the floating action button menu)
+  const partnerSignalsBlock =
+    is2v2 && partnerSeatObj && state.phase === 'PLAYING' && !mySeat?.folded ? (
+      <div className="space-y-1.5 border-t border-white/10 pt-2">
+        <div className="flex items-center justify-between text-[10px] font-semibold text-[#BAE6FD]">
+          <span>Señas a {partnerSeatObj.name}</span>
+          {partnerSeatObj.isBot && state.partnerHoldTeams?.[myTeam] && (
+            <span className="rounded bg-[#0E2E3E] px-1.5 py-0.5 text-[9px] text-[#7DD3FC]">
+              En pausa
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onSendAction({ type: 'ask_query', queryType: 'juego' });
+              setFloatingActionsOpen(false);
+            }}
+            className="rounded-md border border-[#38BDF8]/45 bg-[#0E2E3E] px-2 py-1.5 text-[11px] font-semibold text-[#E0F2FE] hover:bg-[#144056]"
+          >
+            {state.pendingTruco?.awaitingTeam === myTeam ? '¿Qué tienes?' : '¿Voy?'}
+          </button>
+          <button
+            type="button"
+            disabled={state.envidoResolved || state.bazaIndex !== 0}
+            onClick={() => {
+              onSendAction({ type: 'ask_query', queryType: 'envido' });
+              setFloatingActionsOpen(false);
+            }}
+            className="rounded-md border border-[#38BDF8]/45 bg-[#0E2E3E] px-2 py-1.5 text-[11px] font-semibold text-[#E0F2FE] hover:bg-[#144056] disabled:opacity-35"
+          >
+            ¿Envite?
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {(
+            [
+              ['voy', 'Voy'],
+              ['juega_pequeno', 'Juega bajo'],
+              ['juega_alto', 'Juega alto'],
+              ['pasa', 'Juega pasando'],
+            ] as const
+          ).map(([dir, label]) => (
+            <button
+              key={dir}
+              type="button"
+              onClick={() => {
+                onSendAction({ type: 'send_directive', directive: dir });
+                setFloatingActionsOpen(false);
+              }}
+              className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
+                state.teamDirectives[myTeam] === dir
+                  ? dir === 'voy'
+                    ? 'border-[#34D399] bg-[#134E36] text-[#A7F3D0]'
+                    : 'border-[#F5C542] bg-[#362609] text-[#FDE68A]'
+                  : dir === 'voy'
+                    ? 'border-[#34D399]/40 bg-[#0F3323] text-[#A7F3D0] hover:bg-[#14432E]'
+                    : 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-1.5">
+          {(
+            [
+              ['pega_truco', state.pendingTruco ? 'Sube Truco' : 'Pega Truco'],
+              ['pega_truco_alto', 'Truco y Alto'],
+              ['pega_truco_pequeno', 'Truco y Bajo'],
+              ['pega_truco_pasa', 'Truco y Pasa'],
+              ['ven', '¡Ven! (Fuerte)'],
+              ['no_truco', 'Calma, no Truco'],
+              ['no_envido', 'Calma, no Envido'],
+            ] as const
+          ).map(([dir, label]) => {
+            const trucoBlocked =
+              dir.startsWith('pega_truco') &&
+              (state.trucoLevel >= 4 ||
+                Boolean(state.pendingTruco && state.pendingTruco.awaitingTeam !== myTeam) ||
+                (!state.pendingTruco && state.trucoLevel > 0 && state.trucoOwnerTeam !== myTeam));
+            return (
+              <button
+                key={dir}
+                type="button"
+                disabled={trucoBlocked}
+                onClick={() => {
+                  onSendAction({ type: 'send_directive', directive: dir });
+                  setFloatingActionsOpen(false);
+                }}
+                className={`rounded-md border px-2 py-1.5 text-[11px] font-bold disabled:opacity-35 ${
+                  state.teamDirectives[myTeam] === dir
+                    ? 'border-[#F5C542] bg-[#4D3710] text-[#FDE68A]'
+                    : dir === 'no_truco' || dir === 'no_envido'
+                      ? 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
+                      : dir === 'ven'
+                        ? 'border-[#34D399]/50 bg-[#0F3323] text-[#6EE7B7] hover:bg-[#14432E]'
+                        : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
   // Reusable Action Buttons
   const actionControlsBlock = (
     <div
@@ -867,6 +848,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           type="button"
           disabled={!canCallEnvidoBase || Boolean(pendingTrucoForMe)}
           onClick={() => {
+            toggleFloatingActions(false);
             setEnvidoSelectedAmt(null);
             setEnvidoModalOpen(true);
           }}
@@ -885,7 +867,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           !state.pendingFlor && (
             <button
               type="button"
-              onClick={() => onSendAction({ type: 'pedir_privo_flor' })}
+              onClick={() => {
+                toggleFloatingActions(false);
+                onSendAction({ type: 'pedir_privo_flor' });
+              }}
               className="rounded-lg bg-[#D97706] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap shadow-md animate-pulse"
               title="Pedir Flor al adversario (Ley de Privo a 21 o más pts)"
             >
@@ -904,7 +889,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           !mySeat?.hasFlor && (
             <button
               type="button"
-              onClick={() => onSendAction({ type: 'pedir_privo_envido' })}
+              onClick={() => {
+                toggleFloatingActions(false);
+                onSendAction({ type: 'pedir_privo_envido' });
+              }}
               className="rounded-lg bg-[#D97706] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap shadow-md animate-pulse"
               title="Pedir Privo Envite con tu puntuación (Ley de Privo a 23 pts)"
             >
@@ -924,6 +912,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             Boolean(mySeat?.folded)
           }
           onClick={() => {
+            toggleFloatingActions(false);
             if (oppDeclaredALey && mySeat?.hasFlor && mySeat?.florState === 'available') {
               setFlorEnvidoAmt(2);
               setFlorModalOpen(true);
@@ -956,7 +945,10 @@ export const GameTable: React.FC<GameTableProps> = ({
         <button
           type="button"
           disabled={!canCallTruco}
-          onClick={() => onSendAction({ type: 'call_truco' })}
+          onClick={() => {
+            toggleFloatingActions(false);
+            onSendAction({ type: 'call_truco' });
+          }}
           className="rounded-lg bg-[#D4A843] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#0B2419] hover:bg-[#E4B956] disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
         >
           {nextTrucoLabel}
@@ -966,6 +958,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           type="button"
           disabled={(!canSingFlorEntrada || Boolean(pendingEnvidoForMe)) && !canSingFlorLey}
           onClick={() => {
+            toggleFloatingActions(false);
             if (canSingFlorLey) {
               onSendAction({ type: 'sing_flor_ley' });
             } else {
@@ -994,7 +987,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           !state.pendingTruco && (
             <button
               type="button"
-              onClick={() => onSendAction({ type: 'fold_mazo' })}
+              onClick={() => {
+                toggleFloatingActions(false);
+                onSendAction({ type: 'fold_mazo' });
+              }}
               className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-transparent px-2 py-1.5 text-[11px] sm:px-3 sm:py-2 sm:text-xs font-medium text-[#CBD8D1] hover:bg-white/10 whitespace-nowrap"
             >
               <Flag className="h-3 w-3" />
@@ -1968,17 +1964,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         /* ACTIVE NO-SCROLL TABLE ARENA */
         <main
           className={`relative z-10 mx-auto flex w-full max-w-[1360px] flex-1 min-h-0 flex-col justify-between overflow-hidden ${
-            isCompactTable ? 'px-1 py-1' : 'px-4 py-1.5'
+            isCompactTable ? 'px-1.5 py-1' : 'px-4 py-1.5'
           }`}
         >
-          {/* 1. TOP OPPONENT + FRONT STACK */}
-          <div className="flex items-center justify-center gap-4 sm:gap-8 shrink-0">
-            {state.dealerSeat === topSeatIdx && (
-              <DealerDeckWithVira
-                vira={state.vira}
-                size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
-              />
-            )}
+          {/* 1. TOP OPPONENT (La Gocha style: badge+unplayed side-by-side, played stack in front) */}
+          <div className="flex items-center justify-center gap-3 sm:gap-8 shrink-0">
             <div
               className={`flex ${
                 isLandscape && isCompactHeight
@@ -1987,34 +1977,38 @@ export const GameTable: React.FC<GameTableProps> = ({
               }`}
             >
               {renderOpponentSeat(topSeatIdx, 'top', isLandscape && isCompactHeight)}
-              {renderPlayedStack(topSeatIdx, !isTallMobilePortrait)}
+              {renderPlayedStack(topSeatIdx, isCompactPortrait)}
             </div>
+            {state.dealerSeat === topSeatIdx && (
+              <DealerDeckWithVira
+                vira={state.vira}
+                size={isCompactTable && !isTallMobilePortrait ? 'xs' : 'sm'}
+              />
+            )}
           </div>
 
-          {/* 2. MIDDLE 2v2 ZONE: LEFT SEAT + RIGHT SEAT (Center uncluttered; DEALING_PEEK shown briefly if active) */}
+          {/* 2. MIDDLE 2v2 ZONE: LEFT SEAT + RIGHT SEAT (both follow La Gocha: unplayed outer side, played in front towards center) */}
           <div
             className={`w-full shrink-0 ${
               isMobilePortrait
                 ? centerArenaStatus
                   ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1'
-                  : 'grid grid-cols-2 items-center gap-1.5'
+                  : 'grid grid-cols-2 items-center gap-1'
                 : 'flex items-center justify-between gap-2 sm:gap-5'
             }`}
           >
             {/* Left Seat (+3 counter-clockwise) */}
             {is2v2 && leftSeatIdx !== null ? (
-              <div
-                className={`flex items-center justify-center ${
-                  isMobilePortrait ? 'flex-col gap-1.5' : 'flex-row gap-3 sm:gap-5'
-                }`}
-              >
-                {!isMobilePortrait && state.dealerSeat === leftSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" />
-                )}
-                {renderOpponentSeat(leftSeatIdx, 'left')}
-                {renderPlayedStack(leftSeatIdx, !isTallMobilePortrait)}
+              <div className="flex flex-col items-start sm:items-center gap-1">
+                <div className="flex flex-row items-center justify-start gap-1.5 sm:gap-3">
+                  {renderOpponentSeat(leftSeatIdx, 'left')}
+                  {renderPlayedStack(leftSeatIdx, isCompactPortrait)}
+                  {!isMobilePortrait && state.dealerSeat === leftSeatIdx && (
+                    <DealerDeckWithVira vira={state.vira} size="xs" />
+                  )}
+                </div>
                 {isMobilePortrait && state.dealerSeat === leftSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" className="mt-0.5" />
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="ml-1" />
                 )}
               </div>
             ) : (
@@ -2030,19 +2024,16 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* Right Seat (+1 counter-clockwise) */}
             {is2v2 && rightSeatIdx !== null ? (
-              <div
-                className={`flex items-center justify-center ${
-                  isMobilePortrait ? 'flex-col gap-1.5' : 'flex-row gap-3 sm:gap-5'
-                }`}
-              >
+              <div className="flex flex-col items-end sm:items-center gap-1">
+                <div className="flex flex-row items-center justify-end gap-1.5 sm:gap-3">
+                  {!isMobilePortrait && state.dealerSeat === rightSeatIdx && (
+                    <DealerDeckWithVira vira={state.vira} size="xs" />
+                  )}
+                  {renderPlayedStack(rightSeatIdx, isCompactPortrait)}
+                  {renderOpponentSeat(rightSeatIdx, 'right')}
+                </div>
                 {isMobilePortrait && state.dealerSeat === rightSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" className="mb-0.5" />
-                )}
-                {!isMobilePortrait && renderPlayedStack(rightSeatIdx, !isTallMobilePortrait)}
-                {renderOpponentSeat(rightSeatIdx, 'right')}
-                {isMobilePortrait && renderPlayedStack(rightSeatIdx, !isTallMobilePortrait)}
-                {!isMobilePortrait && state.dealerSeat === rightSeatIdx && (
-                  <DealerDeckWithVira vira={state.vira} size="xs" />
+                  <DealerDeckWithVira vira={state.vira} size="xs" className="mr-1" />
                 )}
               </div>
             ) : (
@@ -2050,7 +2041,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             )}
           </div>
 
-          {/* 3. BOTTOM HUMAN ZONE: Floating Decisions + Your Played Stack + Hand + Action Tray */}
+          {/* 3. BOTTOM HUMAN ZONE: Floating Decisions + Your Played Stack (in front) + Unplayed Hand (completely visible) */}
           <div className="relative flex flex-col items-center gap-1 shrink-0 w-full">
             {/* Floating Bubble for Player's own latest canto */}
             {(() => {
@@ -2090,15 +2081,30 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {playerHandRow}
                 </div>
 
-                <div className="flex-1 flex justify-end min-w-0">
+                <div className="flex-1 flex items-center justify-end gap-1.5 min-w-0">
                   {actionControlsBlock}
+                  {partnerSignalsBlock && (
+                    <button
+                      type="button"
+                      onClick={() => toggleFloatingActions()}
+                      aria-label="Señas al compañero"
+                      title="Señas y consultas al compañero"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D4A843] to-[#B8860B] text-[#0B2419] shadow-lg ring-1 ring-white/30 hover:scale-105 transition-transform"
+                    >
+                      {floatingActionsOpen ? (
+                        <X className="h-4 w-4" />
+                      ) : (
+                        <Layers className="h-4 w-4" />
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
-              /* PORTRAIT MOBILE & DESKTOP TRAY: Your Played Stack above Hand + Action Tray */
               <>
-                <div className="flex items-center justify-center gap-5 sm:gap-10">
-                  {renderPlayedStack(mySeatIdx, isCompactTable && !isTallMobilePortrait)}
+                {/* In front of player: Played stack + Vira/Mazo (if human is dealer) */}
+                <div className="flex items-center justify-center gap-4 sm:gap-10">
+                  {renderPlayedStack(mySeatIdx, isCompactPortrait)}
                   {state.dealerSeat === mySeatIdx && (
                     <DealerDeckWithVira
                       vira={state.vira}
@@ -2107,27 +2113,102 @@ export const GameTable: React.FC<GameTableProps> = ({
                   )}
                 </div>
 
+                {/* Bottom Unplayed Hand Tray (guaranteed to fit 100% inside portrait viewport without clipping) */}
                 <div
-                  className={`flex w-full max-w-4xl rounded-xl border border-white/10 bg-[#0B2117]/92 backdrop-blur-xs ${
+                  className={`flex w-full max-w-4xl rounded-2xl border border-white/15 bg-[#0B2117]/96 backdrop-blur-md shadow-2xl ${
                     isLandscape
-                      ? 'flex-row items-end justify-between gap-3 px-4 py-2.5'
-                      : 'flex-col items-center gap-2 px-2 py-2'
+                      ? 'flex-row items-end justify-between gap-3 px-4 py-2'
+                      : `flex-col items-center gap-1.5 py-2 ${
+                          state.phase === 'PLAYING' ? 'pl-2 pr-14 sm:px-4' : 'px-2.5'
+                        }`
                   }`}
                 >
                   <div
-                    className={`flex flex-col items-center gap-1.5 ${
-                      isLandscape ? 'items-start' : 'w-full'
+                    className={`flex flex-col items-center gap-1 ${
+                      isLandscape ? 'items-start w-full' : 'w-full'
                     }`}
                   >
                     {playerInfoStrip}
                     {playerHandRow}
                   </div>
 
-                  <div className={isLandscape ? 'max-w-[460px]' : 'w-full'}>
-                    {actionControlsBlock}
-                  </div>
+                  {isLandscape && (
+                    <div className="flex items-end gap-2 max-w-[500px]">
+                      {actionControlsBlock}
+                      {partnerSignalsBlock && (
+                        <button
+                          type="button"
+                          onClick={() => toggleFloatingActions()}
+                          aria-label="Señas al compañero"
+                          title="Señas y consultas al compañero"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D4A843] to-[#B8860B] text-[#0B2419] shadow-lg ring-1 ring-white/30 hover:scale-105 transition-transform"
+                        >
+                          {floatingActionsOpen ? (
+                            <X className="h-4 w-4" />
+                          ) : (
+                            <Layers className="h-4 w-4" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </>
+            )}
+
+            {/* Icon-only Floating Action Button (FAB) + Consolidated Cantos & Partner Signals Menu */}
+            {((!isLandscape && state.phase === 'PLAYING') ||
+              (isLandscape && floatingActionsOpen && Boolean(partnerSignalsBlock))) && (
+              <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex flex-col items-end gap-2">
+                {floatingActionsOpen && (
+                  <div className="flex max-h-[72dvh] w-72 flex-col gap-2 overflow-y-auto rounded-2xl border border-[#D4A843]/55 bg-[#0B2117]/98 p-3 shadow-2xl backdrop-blur-md">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-xs font-bold text-[#F5C542]">
+                      <span>{!isLandscape ? 'Cantos & Señas' : 'Señas al Compañero'}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleFloatingActions(false)}
+                        aria-label="Cerrar menú"
+                        className="rounded px-1.5 py-0.5 text-xs text-[#CBD8D1] hover:bg-white/10 hover:text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {/* Betting cantos (shown in portrait FAB) */}
+                    {!isLandscape && (
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {actionControlsBlock}
+                      </div>
+                    )}
+
+                    {/* All partner queries & directives (consolidated from old partner seat menu) */}
+                    {partnerSignalsBlock}
+                  </div>
+                )}
+
+                {!isLandscape && (
+                  <button
+                    type="button"
+                    onClick={() => toggleFloatingActions()}
+                    aria-label={floatingActionsOpen ? 'Cerrar opciones' : 'Cantar y señas'}
+                    title="Cantos y señas al compañero"
+                    className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-[#D4A843] to-[#B8860B] text-[#0B2419] shadow-2xl ring-2 ring-white/35 hover:scale-105 active:scale-95 transition-transform"
+                  >
+                    {floatingActionsOpen ? (
+                      <X className="h-5 w-5 stroke-[2.5]" />
+                    ) : (
+                      <Layers className="h-5 w-5 stroke-[2.2]" />
+                    )}
+                    {(state.pendingTruco ||
+                      state.pendingEnvido ||
+                      state.pendingFlor ||
+                      state.pendingPrivo ||
+                      state.partnerHoldTeams?.[myTeam]) && (
+                      <span className="absolute -top-0.5 -right-0.5 flex h-3 w-3 rounded-full bg-red-500 ring-2 ring-[#0B2117] animate-pulse" />
+                    )}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </main>

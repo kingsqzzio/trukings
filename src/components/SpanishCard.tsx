@@ -17,9 +17,9 @@ interface SpanishCardProps {
 }
 
 const CARD_BACK_URL = '/trukings/src/assets/images/spanish_card_back_1796098079303.jpg';
-const WIKIMEDIA_SPRITE_URL = '/trukings/decks/wikimedia/baraja.svg';
+const WIKIMEDIA_SPRITE_URL = '/trukings/decks/wikimedia/baraja_completa.png';
 const WIKIMEDIA_W = 2496;
-const WIKIMEDIA_H = 1595.0004;
+const WIKIMEDIA_H = 1595;
 const WIKIMEDIA_CARD_W = 207;
 const WIKIMEDIA_CELL_W = 208;
 const WIKIMEDIA_CELL_H = 319;

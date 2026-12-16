@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -32,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -41,6 +44,9 @@ class MainActivity : AppCompatActivity() {
     private var hasCompletedInitialLoad: Boolean = false
     private var mainFrameLoadFailed: Boolean = false
     private var activeStartUrl: String = LOCAL_APP_URL
+    private var tts: TextToSpeech? = null
+    @Volatile
+    private var ttsReady: Boolean = false
 
     private val googleAccountPickerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -86,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         binding.loadingVersionLabel.text = verText
 
         configureWebView()
+        setupTextToSpeech()
         setupBackNavigation()
 
         activeStartUrl = if (hasBundledLocalAssets()) {
@@ -144,6 +151,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupTextToSpeech() {
+        try {
+            tts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val engine = tts ?: return@TextToSpeech
+                    val preferredLocales = listOf(
+                        Locale("es", "VE"),
+                        Locale("es", "419"),
+                        Locale("es", "CO"),
+                        Locale("es", "MX"),
+                        Locale("es", "US"),
+                        Locale("es", "ES"),
+                        Locale("es")
+                    )
+                    for (loc in preferredLocales) {
+                        val avail = engine.isLanguageAvailable(loc)
+                        if (avail >= TextToSpeech.LANG_AVAILABLE) {
+                            engine.language = loc
+                            break
+                        }
+                    }
+                    ttsReady = true
+                } else {
+                    ttsReady = false
+                }
+            }
+        } catch (_: Exception) {
+            ttsReady = false
+        }
+    }
+
+    private fun selectSpanishVoiceAndPitch(
+        engine: TextToSpeech,
+        gender: String,
+        requestedPitch: Float
+    ): Pair<Voice?, Float> {
+        val wantFemale = gender.equals("female", ignoreCase = true)
+        val voices = try {
+            engine.voices?.filter { it.locale?.language.equals("es", ignoreCase = true) }.orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (voices.isEmpty()) {
+            return Pair(null, requestedPitch)
+        }
+
+        val localePriority = listOf("VE", "419", "CO", "MX", "US", "AR", "ES")
+        val sorted = voices.sortedWith(compareBy<Voice>(
+            { it.isNetworkConnectionRequired },
+            { v ->
+                val country = v.locale?.country?.uppercase().orEmpty()
+                val idx = localePriority.indexOf(country)
+                if (idx == -1) 99 else idx
+            }
+        ))
+
+        val femaleRegex = Regex("(female|woman|mujer|sabina|helena|laura|monica|paulina|lucia|sofia|carmen|elena|x-eea|x-eec|x-sfb|x-esf|femenin)")
+        val maleRegex = Regex("(male|man|hombre|jorge|pablo|raul|diego|carlos|enrique|x-eed|x-eef|x-sfd|x-esd|masculin)")
+
+        val matching = sorted.firstOrNull { v ->
+            val name = v.name.lowercase()
+            if (wantFemale) femaleRegex.containsMatchIn(name) else maleRegex.containsMatchIn(name)
+        }
+
+        if (matching != null) {
+            val basePitch = if (wantFemale) 1.05f else 0.95f
+            return Pair(matching, (requestedPitch * 0.3f) + (basePitch * 0.7f))
+        }
+
+        val fallback = sorted.first()
+        val fallbackName = fallback.name.lowercase()
+        val fallbackIsFemale = femaleRegex.containsMatchIn(fallbackName) || fallbackName.contains("google")
+        val shapedPitch = if (wantFemale) {
+            if (fallbackIsFemale) 1.12f else 1.24f
+        } else {
+            if (fallbackIsFemale) 0.75f else 0.88f
+        }
+        return Pair(fallback, shapedPitch)
+    }
+
     private fun launchNativeGoogleAccountPicker() {
         uiScope.launch {
             try {
@@ -195,6 +283,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
+        ttsReady = false
         uiScope.cancel()
         binding.webView.destroy()
     }
@@ -459,6 +554,45 @@ class MainActivity : AppCompatActivity() {
                     idToken = null,
                     silentIfUpToDate = false
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun speakCanto(phrase: String, gender: String, pitch: Float, rate: Float): Boolean {
+            val clean = phrase.trim()
+            if (clean.isEmpty()) return false
+            val engine = tts ?: return false
+            if (!ttsReady) return false
+            uiScope.launch {
+                try {
+                    val (selectedVoice, tunedPitch) = selectSpanishVoiceAndPitch(engine, gender, pitch)
+                    if (selectedVoice != null) {
+                        engine.voice = selectedVoice
+                    }
+                    engine.setPitch(tunedPitch.coerceIn(0.55f, 1.65f))
+                    engine.setSpeechRate(rate.coerceIn(0.65f, 1.5f))
+                    val params = Bundle().apply {
+                        putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                    }
+                    val queueMode = if (engine.isSpeaking) {
+                        TextToSpeech.QUEUE_ADD
+                    } else {
+                        TextToSpeech.QUEUE_FLUSH
+                    }
+                    engine.speak(clean, queueMode, params, "canto_${System.currentTimeMillis()}")
+                } catch (_: Exception) {
+                }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopSpeech() {
+            uiScope.launch {
+                try {
+                    tts?.stop()
+                } catch (_: Exception) {
+                }
             }
         }
 

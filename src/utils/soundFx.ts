@@ -318,12 +318,28 @@ class SoundEngine {
     });
   }
 
+  public stopSpeech() {
+    if (typeof window === 'undefined') return;
+    try {
+      window.TruKingsNative?.stopSpeech?.();
+    } catch {
+      // Ignore native bridge error
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   /**
    * Synthesizes spoken voice for ALL Truco cantos and responses (Truco, Envido, Envido X, Flor, Quiero, No quiero, etc.)
-   * Picks male/female Spanish TTS voice (with pitch shaping fallback) matching the speaker's gender.
+   * Uses native Android TextToSpeech bridge inside the APK WebView and Web Speech API on browsers.
    */
   public speakCanto(rawPhrase: string, options?: { gender?: VoiceGender; speakerId?: string }) {
-    if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (this.muted || typeof window === 'undefined') return;
     try {
       let phrase = rawPhrase
         .replace(/[¡!¿?()]/g, ' ')
@@ -336,6 +352,22 @@ class SoundEngine {
       }
       if (!phrase) return;
 
+      const gender = options?.gender ?? 'male';
+      const jitter = deterministicJitter(options?.speakerId);
+      const nativePitch = Math.max(0.55, Math.min(1.65, (gender === 'male' ? 0.85 : 1.14) + jitter));
+      const nativeRate = gender === 'male' ? 1.03 : 1.06;
+
+      // Prefer native Android TTS inside the APK WebView (where window.speechSynthesis is often silent/unsupported)
+      try {
+        if (window.TruKingsNative?.speakCanto?.(phrase, gender, nativePitch, nativeRate)) {
+          return;
+        }
+      } catch {
+        // Fall through to Web Speech API
+      }
+
+      if (!('speechSynthesis' in window)) return;
+
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
@@ -344,7 +376,6 @@ class SoundEngine {
         window.speechSynthesis.cancel();
       }
 
-      const gender = options?.gender ?? 'male';
       const { voice, pitch, rate } = this.pickVoiceAndPitch(gender, options?.speakerId);
 
       const utterance = new SpeechSynthesisUtterance(phrase);

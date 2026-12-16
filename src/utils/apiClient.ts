@@ -19,6 +19,8 @@ declare global {
       signOut?: () => void;
       checkForUpdates?: () => void;
       getAppVersion?: () => string;
+      speakCanto?: (phrase: string, gender: string, pitch: number, rate: number) => boolean;
+      stopSpeech?: () => void;
     };
   }
 }
