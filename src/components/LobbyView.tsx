@@ -11,6 +11,7 @@ import {
 } from '../utils/soundFx';
 import { DECK_OPTIONS, useDeckStyle } from '../utils/deckTheme';
 import { SpanishCard } from './SpanishCard';
+import { VoicePackCard } from './VoicePackCard';
 
 interface LobbyViewProps {
   user: KingsUser;
@@ -423,6 +424,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   )}
                 </div>
               </form>
+
+              <VoicePackCard playerName={displayName || user.name} compact />
 
               {/* Deck Style Selector with Miniatures */}
               <div className="space-y-2.5">

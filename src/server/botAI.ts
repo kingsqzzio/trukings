@@ -206,6 +206,7 @@ export type BotDecision =
   | { type: 'pedir_privo_flor' }
   | { type: 'pedir_privo_envido'; enviteAmount?: number }
   | { type: 'respond_privo'; response: 'privo_truco' | 'no_flor' | 'son_buenas' }
+  | { type: 'fold_mazo' }
   | {
       type: 'play_card';
       cardId: string;
@@ -1183,6 +1184,27 @@ export function decideBotAction(
     (!state.activeQuery || Boolean(state.activeQuery.answerText))
   ) {
     return { type: 'ask_query', queryType: 'vengo' };
+  }
+
+  // If partner already folded (se fue al mazo) and bot has no viable win & no pending Flor, fold too so the other team wins the round
+  if (
+    partner &&
+    partner.folded &&
+    !state.pendingEnvido &&
+    !state.pendingFlor &&
+    !state.pendingTruco &&
+    !state.pendingPrivo &&
+    bot.florState !== 'available' &&
+    bot.florState !== 'hidden_for_ley' &&
+    !guaranteedBazaWin &&
+    teamCurrentMax <= oppCurrentMax &&
+    ((oppCurrentMax >= 0 &&
+      maxBotPower < oppCurrentMax &&
+      (lostBaza1 || state.bazaIndex === 2 || maxBotPower < 65)) ||
+      (lostBaza1 && maxBotPower < 65 && !activeDirective) ||
+      (state.bazaIndex === 0 && maxBotPower < 55 && oppCurrentMax >= 65 && !activeDirective))
+  ) {
+    return { type: 'fold_mazo' };
   }
 
   // Choose best card (normal, face-down, or Baza 2 tapada)

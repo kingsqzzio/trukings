@@ -14,6 +14,7 @@ import {
   Send,
   Trash2,
   User,
+  UserMinus,
   Volume2,
   VolumeX,
   X,
@@ -745,10 +746,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   const partnerSignalsBlock =
     is2v2 && partnerSeatObj && state.phase === 'PLAYING' && !mySeat?.folded ? (
       <div className="space-y-1.5 border-t border-white/10 pt-2">
-        <div className="flex items-center justify-between text-[10px] font-semibold text-[#BAE6FD]">
-          <span>Señas a {partnerSeatObj.name}</span>
+        <div className="flex items-center justify-between gap-1.5 text-[10px] font-semibold text-[#BAE6FD]">
+          <span className="truncate">Señas privadas · Solo {partnerSeatObj.name}</span>
           {partnerSeatObj.isBot && state.partnerHoldTeams?.[myTeam] && (
-            <span className="rounded bg-[#0E2E3E] px-1.5 py-0.5 text-[9px] text-[#7DD3FC]">
+            <span className="rounded bg-[#0E2E3E] px-1.5 py-0.5 text-[9px] text-[#7DD3FC] shrink-0">
               En pausa
             </span>
           )}
@@ -782,7 +783,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           {(
             [
               ['voy', 'Voy (Haz 1.ª)'],
-              ['ven', 'Ven (Bajo)'],
+              ['ven', 'Ven'],
               ['juega_alto', 'Juega alto'],
               ['pasa', 'Juega pasando'],
             ] as const
@@ -1716,60 +1717,76 @@ export const GameTable: React.FC<GameTableProps> = ({
 
       {/* Top Compact HUD */}
       <header
-        className={`relative z-20 flex items-center justify-between gap-1.5 border-b border-white/10 bg-[#0A2016]/95 backdrop-blur-xs shrink-0 ${
-          isCompactTable ? 'px-2 py-1' : 'px-4 py-2'
+        className={`relative z-20 flex items-center justify-between gap-1 border-b border-white/10 bg-[#0A2016]/95 backdrop-blur-xs shrink-0 ${
+          isCompactTable ? 'px-1.5 py-1' : 'px-4 py-2'
         }`}
       >
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0 shrink-0">
           <button
             type="button"
             onClick={copyRoomCode}
             title="Copiar enlace de invitación"
-            className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#123022] px-2 py-1 font-mono-tabular text-[11px] sm:text-xs text-[#E7EFEA] hover:bg-[#19422F] whitespace-nowrap active:scale-95 transition-transform"
+            className={`inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#123022] font-mono-tabular text-[#E7EFEA] hover:bg-[#19422F] whitespace-nowrap active:scale-95 transition-transform ${
+              isCompactTable ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-xs'
+            }`}
           >
             <span>{copiedCode ? 'OK' : `Mesa ${state.roomCode}`}</span>
             {copiedCode ? (
-              <Check className="h-3 w-3 text-[#10B981]" />
+              <Check className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-[#10B981]" />
             ) : (
-              <Copy className="h-3 w-3" />
+              <Copy className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
             )}
           </button>
         </div>
 
-        <MalasBuenasScoreboard scores={state.scores} myTeam={myTeam} />
+        <div className="shrink-0">
+          <MalasBuenasScoreboard scores={state.scores} myTeam={myTeam} />
+        </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5">
+        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={toggleHorizontalMode}
             title={horizontalMode ? 'Cambiar a vista Vertical' : 'Cambiar a vista Horizontal'}
             aria-label={horizontalMode ? 'Vista Vertical' : 'Vista Horizontal'}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              isCompactTable ? 'h-6 w-6' : 'h-7 px-2 sm:h-8'
+            } ${
               horizontalMode
                 ? 'border-[#D4A843] bg-[#362609] text-[#FDE68A]'
                 : 'border-white/15 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
             }`}
           >
-            <RotateCw className="h-3.5 w-3.5" />
-            {!isMobilePortrait && <span>{horizontalMode ? 'Vert' : 'Horiz'}</span>}
+            <RotateCw className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            {!isMobilePortrait && !isCompactTable && (
+              <span>{horizontalMode ? 'Vert' : 'Horiz'}</span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Activar efectos' : 'Silenciar efectos'}
-            className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-md border border-white/15 bg-[#123022] text-[#E3ECE7] hover:bg-white/10"
+            className={`flex items-center justify-center rounded-md border border-white/15 bg-[#123022] text-[#E3ECE7] hover:bg-white/10 ${
+              isCompactTable ? 'h-6 w-6' : 'h-7 w-7 sm:h-8 sm:w-8'
+            }`}
           >
-            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            {muted ? (
+              <VolumeX className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            ) : (
+              <Volume2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => setShowLog((v) => !v)}
             title="Historial de Mano"
-            className="flex h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5 items-center justify-center gap-1 rounded-md border border-white/15 bg-[#123022] text-xs font-medium text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap"
+            className={`flex items-center justify-center gap-1 rounded-md border border-white/15 bg-[#123022] text-xs font-medium text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap ${
+              isCompactTable ? 'h-6 w-6' : 'h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5'
+            }`}
           >
-            <MessageSquare className="h-3.5 w-3.5" />
+            <MessageSquare className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             <span className="hidden md:inline">Registro</span>
           </button>
 
@@ -1777,9 +1794,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={onOpenProfile}
             title="IA Compañero"
-            className="flex h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5 items-center justify-center gap-1 rounded-md border border-white/15 bg-[#123022] text-xs font-medium text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap"
+            className={`flex items-center justify-center gap-1 rounded-md border border-white/15 bg-[#123022] text-xs font-medium text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap ${
+              isCompactTable ? 'h-6 w-6' : 'h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5'
+            }`}
           >
-            <Brain className="h-3.5 w-3.5 text-[#F5C542]" />
+            <Brain className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[#F5C542]" />
             <span className="hidden md:inline">IA</span>
           </button>
 
@@ -1787,19 +1806,24 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={onOpenRules}
             title="Reglas"
-            className="flex h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5 items-center justify-center gap-1 rounded-md border border-white/15 bg-[#123022] text-xs font-medium text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap"
+            className={`flex items-center justify-center gap-1 rounded-md border border-white/15 bg-[#123022] text-xs font-medium text-[#E3ECE7] hover:bg-white/10 whitespace-nowrap ${
+              isCompactTable ? 'h-6 w-6' : 'h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5'
+            }`}
           >
-            <BookOpen className="h-3.5 w-3.5" />
+            <BookOpen className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             <span className="hidden md:inline">Reglas</span>
           </button>
 
           <button
             type="button"
             onClick={onLeaveTable}
-            title="Salir de la mesa"
-            className="flex h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5 items-center justify-center gap-1 rounded-md border border-red-400/30 bg-red-950/40 text-xs font-medium text-red-200 hover:bg-red-900/50 whitespace-nowrap"
+            title="Abandonar juego (Ir al Lobby)"
+            aria-label="Abandonar juego"
+            className={`flex items-center justify-center gap-1 rounded-md border border-red-400/40 bg-red-950/60 text-xs font-semibold text-red-200 hover:bg-red-900/60 whitespace-nowrap ${
+              isCompactTable ? 'h-6 w-6' : 'h-7 px-2 sm:h-8 sm:px-2.5'
+            }`}
           >
-            <LogOut className="h-3.5 w-3.5" />
+            <LogOut className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             <span className="hidden sm:inline">Salir</span>
           </button>
         </div>
@@ -1972,22 +1996,39 @@ export const GameTable: React.FC<GameTableProps> = ({
                                       <Bot className="h-3 w-3" />
                                       Cambiar
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onSendAction({
-                                          type: 'configure_seat',
-                                          seat: s.seat,
-                                          action: 'clear_seat',
-                                        })
-                                      }
-                                      title="Quitar bot"
-                                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1.5 text-[11px] text-[#CBD8D1] hover:bg-white/10"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </button>
-                                  </>
-                                ))}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onSendAction({
+                                            type: 'configure_seat',
+                                            seat: s.seat,
+                                            action: 'clear_seat',
+                                          })
+                                        }
+                                        title="Quitar bot"
+                                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1.5 text-[11px] text-[#CBD8D1] hover:bg-white/10"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    </>
+                                  ))}
+
+                              {state.hostUserId === user.id && s.id && !s.isBot && !isMe && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSendAction({
+                                      type: 'kick_player',
+                                      seat: s.seat,
+                                    })
+                                  }
+                                  title="Sacar jugador para liberar el puesto"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-red-200 hover:bg-red-900/60"
+                                >
+                                  <UserMinus className="h-3 w-3" />
+                                  <span>Sacar</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -2287,6 +2328,59 @@ export const GameTable: React.FC<GameTableProps> = ({
                         </button>
                       </form>
                     )}
+
+                    {/* Host-only: kick another human player so someone else can join */}
+                    {state.hostUserId === user.id &&
+                      state.seats.some((s) => s.id && !s.isBot && s.id !== user.id) && (
+                        <div className="space-y-1.5 border-t border-white/10 pt-2">
+                          <div className="text-[10px] font-semibold text-[#FDE68A]">
+                            Jugadores en mesa (Creador)
+                          </div>
+                          <div className="space-y-1">
+                            {state.seats
+                              .filter((s) => s.id && !s.isBot && s.id !== user.id)
+                              .map((s) => (
+                                <div
+                                  key={s.seat}
+                                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0A1E14] px-2 py-1"
+                                >
+                                  <span className="truncate text-[11px] text-[#E3ECE7]">
+                                    {s.name}{' '}
+                                    <span className="text-[10px] text-[#9FB2A7]">
+                                      (Eq. {s.team === 0 ? 'A' : 'B'})
+                                    </span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onSendAction({ type: 'kick_player', seat: s.seat });
+                                      toggleFloatingActions(false);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-red-400/40 bg-red-950/60 px-2 py-0.5 text-[10px] font-bold text-red-200 hover:bg-red-900/70 shrink-0"
+                                  >
+                                    <UserMinus className="h-3 w-3" />
+                                    <span>Sacar</span>
+                                  </button>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+
+                    {/* Leave match & go back to Lobby */}
+                    <div className="border-t border-white/10 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleFloatingActions(false);
+                          onLeaveTable();
+                        }}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-400/35 bg-red-950/50 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-900/60"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>Abandonar juego (Ir al Lobby)</span>
+                      </button>
+                    </div>
                   </div>
                 )}
 

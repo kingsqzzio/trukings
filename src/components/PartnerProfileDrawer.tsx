@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { KingsUser, PartnerProfile } from '../shared/trucoTypes';
+import { VoicePackCard } from './VoicePackCard';
 
 interface PartnerProfileDrawerProps {
   open: boolean;
@@ -342,6 +343,10 @@ export const PartnerProfileDrawer: React.FC<PartnerProfileDrawerProps> = ({
               barColor="#38BDF8"
               hint="Compara tus respuestas en mesa con las cartas reales al final de la mano para calibrar el peso de tus consejos."
             />
+          </div>
+
+          <div className="mt-6">
+            <VoicePackCard playerName={user?.name || profile.display_name || 'Jugador'} />
           </div>
 
           {(Boolean(nativeBridge) || Boolean(onLogout)) && (

@@ -44,6 +44,7 @@ import {
   setLinkedEmail,
   subscribeToProfileFromFirestore,
 } from './utils/firebase';
+import { initVoicePackCache } from './utils/voicePackClient';
 
 export default function App() {
   const [user, setUser] = useState<KingsUser | null>(null);
@@ -78,6 +79,10 @@ export default function App() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    initVoicePackCache().catch(() => {});
+  }, []);
 
   const showError = useCallback((msg: string) => {
     setErrorBanner(msg);

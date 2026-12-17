@@ -462,17 +462,12 @@ export function leaveRoom(
     return { expired: false };
   }
 
-  // In waiting room (LOBBY): host leaving or no humans left expires the room; guest leaving frees seat
-  if (state.phase === 'LOBBY') {
-    const otherHumans = state.seats.some(
-      (s) => s.seat !== seat.seat && !s.isBot && s.id !== ''
-    );
-    if (user.id === state.hostUserId || !otherHumans) {
-      expireRoom(room, `${seat.name} cerró la mesa`, user.id);
-      return { expired: true };
-    }
+  const otherHumans = state.seats.filter(
+    (s) => s.seat !== seat.seat && !s.isBot && s.id !== ''
+  );
 
-    const sockets = room.clients.get(user.id);
+  const closeUserSockets = (targetUserId: string) => {
+    const sockets = room.clients.get(targetUserId);
     if (sockets) {
       for (const ws of sockets) {
         try {
@@ -481,22 +476,81 @@ export function leaveRoom(
           // Ignore
         }
       }
-      room.clients.delete(user.id);
+      room.clients.delete(targetUserId);
     }
+  };
+
+  // In waiting room (LOBBY): if no other humans left, expire room; otherwise free seat & transfer host if needed
+  if (state.phase === 'LOBBY') {
+    if (otherHumans.length === 0) {
+      expireRoom(room, `${seat.name} cerró la mesa`, user.id);
+      return { expired: true };
+    }
+
+    closeUserSockets(user.id);
+    const departingName = seat.name;
     seat.id = '';
     seat.name = `Asiento ${seat.seat + 1} (Libre)`;
     seat.isBot = false;
     seat.botPersonalityId = undefined;
     seat.botArchetype = undefined;
     seat.connected = false;
+
+    if (user.id === state.hostUserId) {
+      state.hostUserId = otherHumans[0].id;
+      addLog(
+        room,
+        `${departingName} salió de la sala. ${otherHumans[0].name} es ahora el creador de la mesa.`
+      );
+    } else {
+      addLog(room, `${departingName} salió de la sala.`);
+    }
     broadcastRoom(room);
     broadcastLobbyRooms();
     return { expired: false };
   }
 
-  // Active match (DEALING_PEEK / PLAYING / HAND_END): a seated player withdrew -> table expires!
-  expireRoom(room, `${seat.name} se retiró de la partida`, user.id);
-  return { expired: true };
+  // Active match (DEALING_PEEK / PLAYING / HAND_REVIEW / HAND_END):
+  // If no other humans remain, expire the room; if other humans remain, replace with a bot so the table continues & stays open
+  if (otherHumans.length === 0) {
+    expireRoom(room, `${seat.name} abandonó la partida`, user.id);
+    return { expired: true };
+  }
+
+  closeUserSockets(user.id);
+  const departingName = seat.name;
+  const usedIds = state.seats
+    .filter((s) => s.seat !== seat.seat)
+    .map((s) => s.botPersonalityId)
+    .filter((v): v is string => Boolean(v));
+  const persona = pickUniqueBotPersonalities(1, usedIds)[0];
+
+  seat.id = `bot_${seat.seat}_${makeId('b')}`;
+  seat.name = persona.name;
+  seat.isBot = true;
+  seat.botPersonalityId = persona.id;
+  seat.botArchetype = persona.archetype;
+  seat.connected = true;
+
+  if (user.id === state.hostUserId) {
+    state.hostUserId = otherHumans[0].id;
+  }
+  if (
+    state.activeQuery &&
+    (state.activeQuery.fromSeat === seat.seat || state.activeQuery.toSeat === seat.seat)
+  ) {
+    state.activeQuery = null;
+  }
+
+  addLog(
+    room,
+    `${departingName} abandonó la partida; entra ${persona.name} (puesto disponible para otro jugador).`,
+    seat.team
+  );
+  broadcastRoom(room);
+  broadcastLobbyRooms();
+  scheduleBotIfNeeded(room);
+  return { expired: false };
 }
 
 function addLog(
@@ -1163,9 +1217,12 @@ function acceptFlorWithoutRevealing(room: InternalRoom, acceptingSeatIdx: number
 
 function advanceTurnAfterCardPlay(room: InternalRoom) {
   const { state } = room;
-  const activePlayersCount = state.seats.filter((s) => !s.folded).length;
+  const unfoldedSeats = state.seats.filter((s) => !s.folded);
+  const allUnfoldedPlayed =
+    unfoldedSeats.length > 0 &&
+    unfoldedSeats.every((s) => state.currentBazaCards.some((c) => c.seat === s.seat));
 
-  if (state.currentBazaCards.length >= activePlayersCount) {
+  if (allUnfoldedPlayed) {
     // Baza completed!
     const bazaWinner = resolveBazaWinner(state.currentBazaCards, state.vira);
     state.bazaWinners.push(bazaWinner);
@@ -1472,6 +1529,80 @@ export function handleUserAction(
     return { ok: true };
   }
 
+  if (action.type === 'kick_player') {
+    if (room.state.hostUserId !== user.id) {
+      return { ok: false, error: 'Solo el creador de la mesa puede sacar a un jugador' };
+    }
+    const target = room.state.seats[action.seat];
+    if (!target || target.id === '' || target.isBot) {
+      return { ok: false, error: 'No hay un jugador humano en ese asiento' };
+    }
+    if (target.id === user.id) {
+      return { ok: false, error: 'Usa Abandonar / Salir para retirarte de la mesa' };
+    }
+
+    const kickedUserId = target.id;
+    const kickedName = target.name;
+    const sockets = room.clients.get(kickedUserId);
+    if (sockets) {
+      const payload = JSON.stringify({
+        type: 'room_expired',
+        reason: 'El creador de la mesa cedió tu puesto para que ingrese otro jugador.',
+      });
+      for (const ws of sockets) {
+        try {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(payload);
+          }
+          ws.close();
+        } catch {
+          // Ignore
+        }
+      }
+      room.clients.delete(kickedUserId);
+    }
+
+    if (room.state.phase === 'LOBBY') {
+      target.id = '';
+      target.name = `Asiento ${target.seat + 1} (Libre)`;
+      target.isBot = false;
+      target.botPersonalityId = undefined;
+      target.botArchetype = undefined;
+      target.connected = false;
+      addLog(room, `${kickedName} fue retirado de la sala por el creador (asiento libre).`);
+    } else {
+      const usedIds = room.state.seats
+        .filter((s) => s.seat !== target.seat)
+        .map((s) => s.botPersonalityId)
+        .filter((v): v is string => Boolean(v));
+      const persona = pickUniqueBotPersonalities(1, usedIds)[0];
+      target.id = `bot_${target.seat}_${makeId('b')}`;
+      target.name = persona.name;
+      target.isBot = true;
+      target.botPersonalityId = persona.id;
+      target.botArchetype = persona.archetype;
+      target.connected = true;
+
+      if (
+        room.state.activeQuery &&
+        (room.state.activeQuery.fromSeat === target.seat ||
+          room.state.activeQuery.toSeat === target.seat)
+      ) {
+        room.state.activeQuery = null;
+      }
+      addLog(
+        room,
+        `${kickedName} fue retirado por el creador; entra ${persona.name} (puesto disponible para otro jugador).`,
+        target.team
+      );
+    }
+
+    broadcastRoom(room);
+    broadcastLobbyRooms();
+    scheduleBotIfNeeded(room);
+    return { ok: true };
+  }
+
   if (action.type === 'join_team') {
     const seats = room.state.seats;
     const existingSeat = seats.find((s) => s.id === user.id);
@@ -1698,8 +1829,14 @@ function applyActionInternal(
       room.telemetry.humanQueryType = action.queryType;
     }
 
-    addBubble(room, seatIdx, questionText, 'query');
-    addLog(room, `${seat.name}: "${questionText}"`, seat.team);
+    addBubble(room, seatIdx, questionText, 'query', seat.team, 'Seña al compañero');
+    addLog(
+      room,
+      `${seat.name} (seña): "${questionText}"`,
+      seat.team,
+      seat.team,
+      `${seat.name} hizo seña a su compañero.`
+    );
     broadcastRoom(room);
     scheduleBotIfNeeded(room);
     return { ok: true };
@@ -1710,8 +1847,6 @@ function applyActionInternal(
       return { ok: false, error: 'No hay consulta pendiente para ti' };
     }
     state.activeQuery.answerText = action.answer;
-    const isPrivateTeamReply =
-      state.activeQuery.type === 'envido' || state.activeQuery.type === 'juego';
     if (state.activeQuery.type === 'vengo' || state.activeQuery.type === 'vengo_fallback') {
       state.vengoResolvedBaza = state.bazaIndex;
     }
@@ -1719,19 +1854,14 @@ function applyActionInternal(
     if (!seat.isBot) {
       room.telemetry.humanQueryAnswer = action.answer;
     }
-    if (isPrivateTeamReply) {
-      addBubble(room, seatIdx, action.answer, 'reply', seat.team, 'Respondió al compañero');
-      addLog(
-        room,
-        `${seat.name} responde (privado): "${action.answer}"`,
-        seat.team,
-        seat.team,
-        `${seat.name} respondió a su compañero.`
-      );
-    } else {
-      addBubble(room, seatIdx, action.answer, 'reply');
-      addLog(room, `${seat.name} responde: "${action.answer}"`, seat.team);
-    }
+    addBubble(room, seatIdx, action.answer, 'reply', seat.team, 'Respondió al compañero');
+    addLog(
+      room,
+      `${seat.name} responde (privado): "${action.answer}"`,
+      seat.team,
+      seat.team,
+      `${seat.name} respondió a su compañero.`
+    );
     broadcastRoom(room);
     scheduleBotIfNeeded(room);
     return { ok: true };
@@ -1769,7 +1899,7 @@ function applyActionInternal(
     else if (action.directive === 'pega_truco_pasa') label = '¡Pega Truco y pasa!';
     else if (action.directive === 'no_truco') label = 'Calma, no cantes Truco';
     else if (action.directive === 'no_envido') label = 'Calma, no envídes';
-    else if (action.directive === 'ven') label = '¡Ven! (Juega lo más bajo)';
+    else if (action.directive === 'ven') label = '¡Ven!';
 
     addBubble(room, seatIdx, label, 'reply', seat.team, 'Seña al compañero');
     addLog(
@@ -2728,10 +2858,16 @@ function applyActionInternal(
 
 
   if (action.type === 'fold_mazo') {
-    if (state.pendingEnvido || state.pendingFlor || state.pendingTruco) {
+    if (state.pendingEnvido || state.pendingFlor || state.pendingTruco || state.pendingPrivo) {
       return { ok: false, error: 'Responde al canto pendiente primero' };
     }
     seat.folded = true;
+    if (
+      state.activeQuery &&
+      (state.activeQuery.fromSeat === seatIdx || state.activeQuery.toSeat === seatIdx)
+    ) {
+      state.activeQuery = null;
+    }
     addBubble(room, seatIdx, 'Me voy al mazo', 'canto');
     addLog(room, `${seat.name} se va al mazo.`, seat.team);
 
@@ -2739,7 +2875,18 @@ function applyActionInternal(
     if (!teamAlive) {
       const oppTeam = (seat.team === 0 ? 1 : 0) as TeamId;
       const pts = getTrucoAcceptPoints(state.trucoLevel, state.scores);
-      finishHand(room, oppTeam, 'Rival se fue al mazo', pts);
+      finishHand(room, oppTeam, 'Equipo se fue al mazo', pts);
+      return { ok: true };
+    }
+
+    const unfoldedSeats = state.seats.filter((s) => !s.folded);
+    const allUnfoldedPlayed =
+      unfoldedSeats.length > 0 &&
+      unfoldedSeats.every((s) => state.currentBazaCards.some((c) => c.seat === s.seat));
+    if (allUnfoldedPlayed) {
+      advanceTurnAfterCardPlay(room);
+      broadcastRoom(room);
+      scheduleBotIfNeeded(room);
       return { ok: true };
     }
 
@@ -2856,7 +3003,7 @@ function applyActionInternal(
     state.allBazasCards[state.bazaIndex].push(entry);
 
     if (seat.isBot && botSayText) {
-      if (botSayText === 'No tengo nada') {
+      if (botSayText === 'No tengo nada' || botSayText === 'Tengo que ir') {
         addBubble(room, seatIdx, botSayText, 'reply', seat.team, 'Seña al compañero');
         addLog(
           room,
@@ -3021,15 +3168,10 @@ export function sanitizeStateForUser(
   });
 
   let sanitizedQuery = state.activeQuery;
-  if (sanitizedQuery && sanitizedQuery.answerText) {
+  if (sanitizedQuery) {
     const queryTeam = state.seats[sanitizedQuery.fromSeat]?.team;
-    const isPrivateQuery =
-      sanitizedQuery.type === 'envido' || sanitizedQuery.type === 'juego';
-    if (isPrivateQuery && viewerTeam !== queryTeam) {
-      sanitizedQuery = {
-        ...sanitizedQuery,
-        answerText: 'Respondió al compañero' as JuegoQueryAnswer,
-      };
+    if (viewerTeam !== queryTeam) {
+      sanitizedQuery = null;
     }
   }
 
@@ -3039,6 +3181,10 @@ export function sanitizeStateForUser(
     bubbles: sanitizedBubbles,
     logs: sanitizedLogs,
     activeQuery: sanitizedQuery,
+    teamDirectives: [
+      viewerTeam === 0 ? state.teamDirectives[0] : null,
+      viewerTeam === 1 ? state.teamDirectives[1] : null,
+    ],
     currentBazaCards: state.currentBazaCards.map((p, idx) => maskPlayedEntry(p, idx)),
     allBazasCards: state.allBazasCards.map((baza) =>
       baza.map((p, idx) => maskPlayedEntry(p, idx))

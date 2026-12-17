@@ -304,6 +304,7 @@ export type PlayerAction =
   | { type: 'configure_seat'; seat: number; action: 'add_bot' | 'clear_seat'; personalityId?: string }
   | { type: 'switch_mode'; mode: GameMode }
   | { type: 'join_team'; team: TeamId; seat?: number }
+  | { type: 'kick_player'; seat: number }
   | { type: 'leave_room' }
   | { type: 'chat_message'; text: string }
   | {

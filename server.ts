@@ -25,6 +25,10 @@ import {
   resetPartnerProfile,
   updateProfileDisplayName,
 } from './src/server/profileStore.ts';
+import {
+  getOrGenerateVoiceClip,
+  getVoicePackManifest,
+} from './src/server/voicePackService.ts';
 import type { GameMode, KingsUser, PartnerProfile, PlayerAction } from './src/shared/trucoTypes.ts';
 
 dotenv.config();
@@ -572,6 +576,32 @@ async function startServer() {
     const user = await resolveRequestUser(req);
     const result = leaveRoom(String(req.params.roomId || ''), user);
     res.json({ ok: true, expired: result.expired });
+  });
+
+  apiRouter.get('/voice-pack/manifest', (_req: Request, res: Response) => {
+    res.json(getVoicePackManifest());
+  });
+
+  apiRouter.get('/voice-pack/clip/:gender/:id', async (req: Request, res: Response) => {
+    const rawGender = String(req.params.gender || '').toLowerCase();
+    const gender = rawGender === 'female' ? 'female' : rawGender === 'male' ? 'male' : null;
+    const id = String(req.params.id || '').trim();
+    if (!gender || !id) {
+      res.status(400).json({ error: 'Parámetros de voz inválidos' });
+      return;
+    }
+    try {
+      const wavBuffer = await getOrGenerateVoiceClip(gender, id);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'No se pudo generar el audio de voz';
+      const status = message.includes('no encontrado') ? 404 : 503;
+      res.status(status).json({ error: message });
+    }
   });
 
   // Mount API on both /trukings/api and /api for proxy and standalone compatibility

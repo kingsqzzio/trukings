@@ -1,3 +1,9 @@
+import {
+  getCachedVoiceClipUrlForPhrase,
+  initVoicePackCache,
+  isVoicePackActive,
+} from './voicePackClient';
+
 export type VoiceGender = 'male' | 'female';
 export type UserVoicePreference = 'auto' | VoiceGender;
 
@@ -152,6 +158,7 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private cachedVoices: SpeechSynthesisVoice[] = [];
   private voicesListenerBound = false;
+  private activeVoiceAudio: HTMLAudioElement | null = null;
   public muted = false;
 
   private ensureVoicesLoaded(): SpeechSynthesisVoice[] {
@@ -231,6 +238,9 @@ class SoundEngine {
    */
   public unlock() {
     if (typeof window === 'undefined') return;
+    if (isVoicePackActive()) {
+      initVoicePackCache().catch(() => {});
+    }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -320,6 +330,15 @@ class SoundEngine {
 
   public stopSpeech() {
     if (typeof window === 'undefined') return;
+    if (this.activeVoiceAudio) {
+      try {
+        this.activeVoiceAudio.pause();
+        this.activeVoiceAudio.currentTime = 0;
+      } catch {
+        // Ignore audio stop error
+      }
+      this.activeVoiceAudio = null;
+    }
     try {
       window.TruKingsNative?.stopSpeech?.();
     } catch {
@@ -334,60 +353,101 @@ class SoundEngine {
     }
   }
 
+  private speakWithDeviceTts(
+    rawPhrase: string,
+    gender: VoiceGender,
+    speakerId?: string
+  ) {
+    let phrase = rawPhrase
+      .replace(/[¡!¿?()]/g, ' ')
+      .replace(/\bcomp\./gi, 'compañero')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (/^envido\s*\d+/i.test(phrase)) {
+      phrase = phrase.replace(/^envido\s+/i, 'Envido ');
+    }
+    if (!phrase) return;
+
+    const jitter = deterministicJitter(speakerId);
+    const nativePitch = Math.max(0.55, Math.min(1.65, (gender === 'male' ? 0.85 : 1.14) + jitter));
+    const nativeRate = gender === 'male' ? 1.03 : 1.06;
+
+    // Prefer native Android TTS inside the APK WebView (where window.speechSynthesis is often silent/unsupported)
+    try {
+      if (window.TruKingsNative?.speakCanto?.(phrase, gender, nativePitch, nativeRate)) {
+        return;
+      }
+    } catch {
+      // Fall through to Web Speech API
+    }
+
+    if (!('speechSynthesis' in window)) return;
+
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+    // Only cancel if multiple utterances are already queued to avoid cutting off back-to-back cantos
+    if (window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+    }
+
+    const { voice, pitch, rate } = this.pickVoiceAndPitch(gender, speakerId);
+
+    const utterance = new SpeechSynthesisUtterance(phrase);
+    utterance.lang = voice?.lang || 'es-VE';
+    utterance.rate = rate;
+    utterance.pitch = Math.max(0.55, Math.min(1.65, pitch));
+    utterance.volume = 1.0;
+    if (voice) {
+      utterance.voice = voice;
+    }
+
+    window.speechSynthesis.speak(utterance);
+  }
+
   /**
-   * Synthesizes spoken voice for ALL Truco cantos and responses (Truco, Envido, Envido X, Flor, Quiero, No quiero, etc.)
-   * Uses native Android TextToSpeech bridge inside the APK WebView and Web Speech API on browsers.
+   * Speaks Truco cantos and partner signals.
+   * Uses the offline downloaded humanized voice pack when installed & enabled,
+   * and falls back seamlessly to native Android TTS or Web Speech API.
    */
   public speakCanto(rawPhrase: string, options?: { gender?: VoiceGender; speakerId?: string }) {
     if (this.muted || typeof window === 'undefined') return;
     try {
-      let phrase = rawPhrase
-        .replace(/[¡!¿?()]/g, ' ')
-        .replace(/\bcomp\./gi, 'compañero')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      if (/^envido\s*\d+/i.test(phrase)) {
-        phrase = phrase.replace(/^envido\s+/i, 'Envido ');
-      }
-      if (!phrase) return;
-
       const gender = options?.gender ?? 'male';
-      const jitter = deterministicJitter(options?.speakerId);
-      const nativePitch = Math.max(0.55, Math.min(1.65, (gender === 'male' ? 0.85 : 1.14) + jitter));
-      const nativeRate = gender === 'male' ? 1.03 : 1.06;
 
-      // Prefer native Android TTS inside the APK WebView (where window.speechSynthesis is often silent/unsupported)
-      try {
-        if (window.TruKingsNative?.speakCanto?.(phrase, gender, nativePitch, nativeRate)) {
+      if (isVoicePackActive()) {
+        const cachedUrl = getCachedVoiceClipUrlForPhrase(rawPhrase, gender);
+        if (cachedUrl) {
+          if (this.activeVoiceAudio) {
+            try {
+              this.activeVoiceAudio.pause();
+              this.activeVoiceAudio.currentTime = 0;
+            } catch {
+              // Ignore cleanup
+            }
+          }
+          const audio = new Audio(cachedUrl);
+          const jitter = deterministicJitter(options?.speakerId);
+          audio.playbackRate = Math.max(0.92, Math.min(1.08, 1 + jitter * 0.6));
+          audio.volume = 1.0;
+          this.activeVoiceAudio = audio;
+          audio.onended = () => {
+            if (this.activeVoiceAudio === audio) {
+              this.activeVoiceAudio = null;
+            }
+          };
+          audio.play().catch(() => {
+            if (this.activeVoiceAudio === audio) {
+              this.activeVoiceAudio = null;
+            }
+            this.speakWithDeviceTts(rawPhrase, gender, options?.speakerId);
+          });
           return;
         }
-      } catch {
-        // Fall through to Web Speech API
       }
 
-      if (!('speechSynthesis' in window)) return;
-
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
-      // Only cancel if multiple utterances are already queued to avoid cutting off back-to-back cantos
-      if (window.speechSynthesis.pending) {
-        window.speechSynthesis.cancel();
-      }
-
-      const { voice, pitch, rate } = this.pickVoiceAndPitch(gender, options?.speakerId);
-
-      const utterance = new SpeechSynthesisUtterance(phrase);
-      utterance.lang = voice?.lang || 'es-VE';
-      utterance.rate = rate;
-      utterance.pitch = Math.max(0.55, Math.min(1.65, pitch));
-      utterance.volume = 1.0;
-      if (voice) {
-        utterance.voice = voice;
-      }
-
-      window.speechSynthesis.speak(utterance);
+      this.speakWithDeviceTts(rawPhrase, gender, options?.speakerId);
     } catch {
       // Speech synthesis error swallowed safely
     }
