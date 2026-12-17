@@ -1737,13 +1737,27 @@ function applyActionInternal(
     return { ok: true };
   }
 
-  // Tactical directive to partner in 2v2 (clears partner hold immediately)
+  // Tactical directive to partner in 2v2 (clears partner hold and overrides any pending team query immediately)
   if (action.type === 'send_directive') {
     if (state.mode !== '2v2') return { ok: false, error: 'Solo disponible en 2v2' };
     if (seat.folded) return { ok: false, error: 'Te fuiste al mazo' };
     room.partnerHoldUntil[seat.team] = 0;
     if (state.partnerHoldTeams) state.partnerHoldTeams[seat.team] = false;
     state.teamDirectives[seat.team] = action.directive;
+
+    if (
+      state.activeQuery &&
+      (state.seats[state.activeQuery.fromSeat]?.team === seat.team ||
+        state.seats[state.activeQuery.toSeat]?.team === seat.team)
+    ) {
+      if (
+        state.activeQuery.type === 'vengo' ||
+        state.activeQuery.type === 'vengo_fallback'
+      ) {
+        state.vengoResolvedBaza = state.bazaIndex;
+      }
+      state.activeQuery = null;
+    }
 
     let label = '¡Voy! (A ganar)';
     if (action.directive === 'pasa') label = 'Juega pasando (voltea)';
@@ -2842,8 +2856,19 @@ function applyActionInternal(
     state.allBazasCards[state.bazaIndex].push(entry);
 
     if (seat.isBot && botSayText) {
-      addBubble(room, seatIdx, botSayText, 'reply');
-      addLog(room, `${seat.name}: "${botSayText}"`, seat.team);
+      if (botSayText === 'No tengo nada') {
+        addBubble(room, seatIdx, botSayText, 'reply', seat.team, 'Seña al compañero');
+        addLog(
+          room,
+          `${seat.name} (seña): "${botSayText}"`,
+          seat.team,
+          seat.team,
+          `${seat.name} hizo seña a su compañero.`
+        );
+      } else {
+        addBubble(room, seatIdx, botSayText, 'reply');
+        addLog(room, `${seat.name}: "${botSayText}"`, seat.team);
+      }
     }
 
     if (

@@ -1058,6 +1058,7 @@ export function decideBotAction(
     !partner.folded &&
     canCheckEnvidoBaza1 &&
     !humanSaidNoEnvido &&
+    (!activeDirective || activeDirective === 'no_truco') &&
     !telemetry.botQueriedEnvidoThisHand &&
     (!state.activeQuery || Boolean(state.activeQuery.answerText)) &&
     (!partner.isBot
@@ -1223,8 +1224,17 @@ function chooseBotCard(
     bot.playedCards.length >= 1 &&
     !(state.bazaIndex === 1 && baza1Parda);
 
-  // Explicit answer from human partner to bot's "¿Tengo que ir?" / fallback before bot plays
+  let oppMaxPower = -1;
+  for (const p of played) {
+    if (p.team !== bot.team) {
+      const pwr = getPlayedCardPower(p, state.vira);
+      if (pwr > oppMaxPower) oppMaxPower = pwr;
+    }
+  }
+
+  // Explicit answer from human partner to bot's "¿Voy?" / fallback before bot plays (ignored if a direct order was given)
   const vengoQuery =
+    !directive &&
     state.vengoResolvedBaza === state.bazaIndex &&
     state.activeQuery &&
     (state.activeQuery.type === 'vengo' || state.activeQuery.type === 'vengo_fallback') &&
@@ -1244,14 +1254,7 @@ function chooseBotCard(
   const vengoAns = vengoQuery?.type === 'vengo' ? vengoQuery.answerText : undefined;
 
   if (vengoAns === 'Ven') {
-    let oppMaxPwr = -1;
-    for (const p of played) {
-      if (p.team !== bot.team) {
-        const pwr = getPlayedCardPower(p, state.vira);
-        if (pwr > oppMaxPwr) oppMaxPwr = pwr;
-      }
-    }
-    const winningCards = sortedAsc.filter((c) => getCardPower(c, state.vira) > oppMaxPwr);
+    const winningCards = sortedAsc.filter((c) => getCardPower(c, state.vira) > oppMaxPower);
     if (winningCards.length > 0) {
       return { card: winningCards[0], faceDown: false };
     }
@@ -1261,18 +1264,11 @@ function chooseBotCard(
     return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
   }
   if (vengoAns === 'No vengas') {
-    let oppMaxPwr = -1;
-    for (const p of played) {
-      if (p.team !== bot.team) {
-        const pwr = getPlayedCardPower(p, state.vira);
-        if (pwr > oppMaxPwr) oppMaxPwr = pwr;
-      }
-    }
     const topCard = sortedAsc[sortedAsc.length - 1];
     const topPower = getCardPower(topCard, state.vira);
     const canHoldWithTwoOrMore =
       topPower >= 65 &&
-      (oppMaxPwr < 0 || topPower > oppMaxPwr || (wonBaza1 && topPower === oppMaxPwr));
+      (oppMaxPower < 0 || topPower > oppMaxPower || (wonBaza1 && topPower === oppMaxPower));
     if (canHoldWithTwoOrMore) {
       return { card: topCard, faceDown: false };
     }
@@ -1291,7 +1287,27 @@ function chooseBotCard(
     return { card: sortedAsc[0], faceDown: false };
   }
   if (directive === 'juega_alto' || directive === 'pega_truco_alto' || (directive as string) === 'ven') {
-    return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
+    const topCard = sortedAsc[sortedAsc.length - 1];
+    const topPower = getCardPower(topCard, state.vira);
+    const hasHighCard = topPower >= 65; // 2 or better in Venezuelan Truco
+    const canBeatBoard =
+      oppMaxPower < 0 || topPower > oppMaxPower || (wonBaza1 && topPower === oppMaxPower);
+
+    if (!canBeatBoard) {
+      return {
+        card: sortedAsc[0],
+        faceDown: canPlayFaceDown,
+        sayText: 'No tengo nada',
+      };
+    }
+    if (!hasHighCard) {
+      return {
+        card: topCard,
+        faceDown: false,
+        sayText: 'No tengo nada',
+      };
+    }
+    return { card: topCard, faceDown: false };
   }
 
   if (played.length === 0) {
@@ -1328,13 +1344,6 @@ function chooseBotCard(
 
   // Evaluate current board state using getPlayedCardPower (faceDown = 0)
   const currentWinner = resolveBazaWinner(played, state.vira);
-  let oppMaxPower = -1;
-  for (const p of played) {
-    if (p.team !== bot.team) {
-      const pwr = getPlayedCardPower(p, state.vira);
-      if (pwr > oppMaxPower) oppMaxPower = pwr;
-    }
-  }
 
   const activePlayersCount = state.seats.filter((s) => !s.folded).length;
   const remainingSeatsInBaza = activePlayersCount - played.length - 1;
@@ -1369,6 +1378,11 @@ function chooseBotCard(
           : beatingCards[0];
       return { card: chosen, faceDown: false };
     }
+    return {
+      card: sortedAsc[0],
+      faceDown: canPlayFaceDown,
+      sayText: 'No tengo nada',
+    };
   }
 
   if (currentWinner === bot.team) {
