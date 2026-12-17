@@ -781,8 +781,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
-              ['voy', 'Voy'],
-              ['juega_pequeno', 'Juega bajo'],
+              ['voy', 'Voy (Haz 1.ª)'],
+              ['ven', 'Ven (Bajo)'],
               ['juega_alto', 'Juega alto'],
               ['pasa', 'Juega pasando'],
             ] as const
@@ -816,7 +816,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               ['pega_truco_alto', 'Truco y Alto'],
               ['pega_truco_pequeno', 'Truco y Bajo'],
               ['pega_truco_pasa', 'Truco y Pasa'],
-              ['ven', '¡Ven! (Fuerte)'],
+              ['juega_pequeno', 'Juega bajo'],
               ['no_truco', 'Calma, no Truco'],
               ['no_envido', 'Calma, no Envido'],
             ] as const
@@ -840,8 +840,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'border-[#F5C542] bg-[#4D3710] text-[#FDE68A]'
                     : dir === 'no_truco' || dir === 'no_envido'
                       ? 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
-                      : dir === 'ven'
-                        ? 'border-[#34D399]/50 bg-[#0F3323] text-[#6EE7B7] hover:bg-[#14432E]'
+                      : dir === 'juega_pequeno'
+                        ? 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
                         : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
                 }`}
               >
@@ -1035,17 +1035,17 @@ export const GameTable: React.FC<GameTableProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => onSendAction({ type: 'answer_query', answer: 'Ven' })}
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'Voy' })}
                 className="rounded-lg bg-[#10B981] px-3 py-1.5 text-[11px] font-bold text-[#052318] hover:bg-[#34D399] whitespace-nowrap"
               >
-                Ven
+                Voy
               </button>
               <button
                 type="button"
-                onClick={() => onSendAction({ type: 'answer_query', answer: 'No vengas' })}
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'Ven' })}
                 className="rounded-lg bg-[#D4A843] px-3 py-1.5 text-[11px] font-bold text-[#0B2419] hover:bg-[#E4B956] whitespace-nowrap"
               >
-                No vengas
+                Ven
               </button>
               <button
                 type="button"

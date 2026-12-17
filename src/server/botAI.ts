@@ -321,7 +321,7 @@ export function decideBotAction(
   ) {
     if (state.activeQuery.type === 'vengo') {
       const canCover = bot.hand.some((c) => getCardPower(c, state.vira) >= 65);
-      return { type: 'answer_query', answer: canCover ? 'Ven' : 'No vengas' };
+      return { type: 'answer_query', answer: canCover ? 'Voy' : 'Ven' };
     }
 
     if (state.activeQuery.type === 'juego') {
@@ -1232,6 +1232,9 @@ function chooseBotCard(
     }
   }
 
+  const activePlayersCount = state.seats.filter((s) => !s.folded).length;
+  const remainingSeatsInBaza = activePlayersCount - played.length - 1;
+
   // Explicit answer from human partner to bot's "¿Voy?" / fallback before bot plays (ignored if a direct order was given)
   const vengoQuery =
     !directive &&
@@ -1243,25 +1246,62 @@ function chooseBotCard(
       : null;
 
   if (vengoQuery?.type === 'vengo_fallback') {
-    if (vengoQuery.answerText === 'Juega la mayor' || vengoQuery.answerText === 'Ven') {
+    if (vengoQuery.answerText === 'Juega la mayor' || vengoQuery.answerText === 'Voy') {
       return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
     }
-    if (vengoQuery.answerText === 'Juega pasando') {
-      return { card: sortedAsc[0], faceDown: canPlayFaceDown };
+    if (vengoQuery.answerText === 'Juega pasando' || vengoQuery.answerText === 'Ven') {
+      return {
+        card: sortedAsc[0],
+        faceDown: vengoQuery.answerText === 'Juega pasando' ? canPlayFaceDown : false,
+      };
     }
   }
 
   const vengoAns = vengoQuery?.type === 'vengo' ? vengoQuery.answerText : undefined;
 
   if (vengoAns === 'Ven') {
+    // "Ven" = play the lowest card you have so partner can take over behind you
+    return { card: sortedAsc[0], faceDown: false };
+  }
+  if (vengoAns === 'Voy') {
+    // "Voy" = go ahead and try to win / make primera
+    const topCard = sortedAsc[sortedAsc.length - 1];
+    const topPower = getCardPower(topCard, state.vira);
+    if (oppMaxPower < 0) {
+      return {
+        card: topCard,
+        faceDown: false,
+        ...(topPower < 65 ? { sayText: 'No tengo nada' } : {}),
+      };
+    }
     const winningCards = sortedAsc.filter((c) => getCardPower(c, state.vira) > oppMaxPower);
     if (winningCards.length > 0) {
-      return { card: winningCards[0], faceDown: false };
+      const chosen =
+        remainingSeatsInBaza > 0
+          ? winningCards[winningCards.length - 1]
+          : winningCards[0];
+      return { card: chosen, faceDown: false };
     }
-    return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
+    const tieWinner = wonBaza1
+      ? sortedAsc.find((c) => getCardPower(c, state.vira) === oppMaxPower)
+      : undefined;
+    if (tieWinner) {
+      return { card: tieWinner, faceDown: false };
+    }
+    return {
+      card: sortedAsc[0],
+      faceDown: canPlayFaceDown,
+      sayText: 'No tengo nada',
+    };
   }
   if (vengoAns === 'Juega la mayor') {
-    return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
+    const topCard = sortedAsc[sortedAsc.length - 1];
+    const topPower = getCardPower(topCard, state.vira);
+    return {
+      card: topCard,
+      faceDown: false,
+      ...(topPower < 65 ? { sayText: 'No tengo nada' } : {}),
+    };
   }
   if (vengoAns === 'No vengas') {
     const topCard = sortedAsc[sortedAsc.length - 1];
@@ -1283,10 +1323,15 @@ function chooseBotCard(
   if ((directive === 'pasa' || directive === 'pega_truco_pasa') && canPlayFaceDown) {
     return { card: sortedAsc[0], faceDown: true };
   }
-  if (directive === 'juega_pequeno' || directive === 'pega_truco_pequeno') {
+  if (
+    directive === 'juega_pequeno' ||
+    directive === 'pega_truco_pequeno' ||
+    (directive as string) === 'ven'
+  ) {
+    // "Ven" / "Juega bajo" = play the lowest card you hold
     return { card: sortedAsc[0], faceDown: false };
   }
-  if (directive === 'juega_alto' || directive === 'pega_truco_alto' || (directive as string) === 'ven') {
+  if (directive === 'juega_alto' || directive === 'pega_truco_alto') {
     const topCard = sortedAsc[sortedAsc.length - 1];
     const topPower = getCardPower(topCard, state.vira);
     const hasHighCard = topPower >= 65; // 2 or better in Venezuelan Truco
@@ -1312,7 +1357,16 @@ function chooseBotCard(
 
   if (played.length === 0) {
     // Leading the baza
-    if ((directive as string) === 'ven' || directive === 'voy' || baza1Parda || lostBaza1) {
+    if (directive === 'voy') {
+      const topCard = sortedAsc[sortedAsc.length - 1];
+      const topPower = getCardPower(topCard, state.vira);
+      return {
+        card: topCard,
+        faceDown: false,
+        ...(topPower < 65 ? { sayText: 'No tengo nada' } : {}),
+      };
+    }
+    if (baza1Parda || lostBaza1) {
       return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
     }
     // Personality slow-play / trap in Baza 1 when holding Perico/Perica + another solid card
@@ -1344,9 +1398,6 @@ function chooseBotCard(
 
   // Evaluate current board state using getPlayedCardPower (faceDown = 0)
   const currentWinner = resolveBazaWinner(played, state.vira);
-
-  const activePlayersCount = state.seats.filter((s) => !s.folded).length;
-  const remainingSeatsInBaza = activePlayersCount - played.length - 1;
 
   if (currentWinner === bot.team && remainingSeatsInBaza === 0) {
     return { card: sortedAsc[0], faceDown: canPlayFaceDown };

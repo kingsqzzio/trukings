@@ -27,6 +27,7 @@ export type JuegoQueryAnswer =
   | 'Tengo juego / Vente'
   | 'Tengo algo'
   | 'Tengo poco'
+  | 'Voy'
   | 'Ven'
   | 'No vengas'
   | 'Juega la mayor'

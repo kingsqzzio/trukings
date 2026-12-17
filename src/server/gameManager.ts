@@ -1759,7 +1759,7 @@ function applyActionInternal(
       state.activeQuery = null;
     }
 
-    let label = '¡Voy! (A ganar)';
+    let label = '¡Voy! (Haz primera)';
     if (action.directive === 'pasa') label = 'Juega pasando (voltea)';
     else if (action.directive === 'juega_pequeno') label = 'Juega bajo';
     else if (action.directive === 'juega_alto') label = 'Juega alto';
@@ -1769,7 +1769,7 @@ function applyActionInternal(
     else if (action.directive === 'pega_truco_pasa') label = '¡Pega Truco y pasa!';
     else if (action.directive === 'no_truco') label = 'Calma, no cantes Truco';
     else if (action.directive === 'no_envido') label = 'Calma, no envídes';
-    else if (action.directive === 'ven') label = '¡Ven! (Juega fuerte)';
+    else if (action.directive === 'ven') label = '¡Ven! (Juega lo más bajo)';
 
     addBubble(room, seatIdx, label, 'reply', seat.team, 'Seña al compañero');
     addLog(
