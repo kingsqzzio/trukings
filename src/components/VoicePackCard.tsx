@@ -107,7 +107,7 @@ export const VoicePackCard: React.FC<VoicePackCardProps> = ({
                 Paquete de Voces Humanizadas
               </span>
               <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-[#BAC8C0]">
-                Opcional
+                {status.bundledInApk ? 'Incluido en APK' : 'Opcional'}
               </span>
             </div>
             <p className="text-[11px] text-[#9FB2A7] leading-snug">
@@ -115,35 +115,44 @@ export const VoicePackCard: React.FC<VoicePackCardProps> = ({
               <span className="font-mono-tabular">
                 ~{formatMegabytes(status.installed ? status.totalBytes : status.estimatedTotalBytes)}
               </span>{' '}
-              · Uso offline
+              · {status.bundledInApk ? 'Offline listo en app' : 'Uso offline'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 text-[10px] font-semibold shrink-0">
-          {netStatus === 'wifi' && (
+          {status.bundledInApk ? (
             <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300 border border-emerald-500/30">
-              <Wifi className="h-3 w-3" />
-              Wi-Fi listo
+              <Check className="h-3 w-3" />
+              Incluido
             </span>
-          )}
-          {netStatus === 'cellular' && (
-            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-amber-300 border border-amber-500/30">
-              <WifiOff className="h-3 w-3" />
-              Datos móviles
-            </span>
-          )}
-          {netStatus === 'offline' && (
-            <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-rose-300 border border-rose-500/30">
-              <WifiOff className="h-3 w-3" />
-              Sin red
-            </span>
-          )}
-          {netStatus === 'unknown' && (
-            <span className="inline-flex items-center gap-1 rounded bg-[#143525] px-2 py-0.5 text-[#C8D4CD] border border-white/15">
-              <Wifi className="h-3 w-3 text-[#F5C542]" />
-              Solo Wi-Fi
-            </span>
+          ) : (
+            <>
+              {netStatus === 'wifi' && (
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300 border border-emerald-500/30">
+                  <Wifi className="h-3 w-3" />
+                  Wi-Fi listo
+                </span>
+              )}
+              {netStatus === 'cellular' && (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-amber-300 border border-amber-500/30">
+                  <WifiOff className="h-3 w-3" />
+                  Datos móviles
+                </span>
+              )}
+              {netStatus === 'offline' && (
+                <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-rose-300 border border-rose-500/30">
+                  <WifiOff className="h-3 w-3" />
+                  Sin red
+                </span>
+              )}
+              {netStatus === 'unknown' && (
+                <span className="inline-flex items-center gap-1 rounded bg-[#143525] px-2 py-0.5 text-[#C8D4CD] border border-white/15">
+                  <Wifi className="h-3 w-3 text-[#F5C542]" />
+                  Solo Wi-Fi
+                </span>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -248,17 +257,19 @@ export const VoicePackCard: React.FC<VoicePackCardProps> = ({
               <Volume2 className="h-3.5 w-3.5 text-[#F5C542]" />
               <span>Probar</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                uninstallVoicePack().catch(() => {});
-              }}
-              title="Eliminar paquete de voces del dispositivo"
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Borrar</span>
-            </button>
+            {!status.bundledInApk && (
+              <button
+                type="button"
+                onClick={() => {
+                  uninstallVoicePack().catch(() => {});
+                }}
+                title="Eliminar paquete de voces del dispositivo"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Borrar</span>
+              </button>
+            )}
           </div>
         </div>
       )}

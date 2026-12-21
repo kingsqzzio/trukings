@@ -23,6 +23,7 @@ import {
   calculateFaltaPoints,
   formatCardName,
   getCardPower,
+  getLastTeamPlayerInOrder,
   getPartnerSeat,
   getPlayedCardPower,
 } from '../shared/trucoEngine';
@@ -338,8 +339,15 @@ export const GameTable: React.FC<GameTableProps> = ({
     !state.pendingFlor &&
     !state.pendingTruco;
 
+  const lastTeamSeatForEnvido = getLastTeamPlayerInOrder(state.seats, state.manoSeat, myTeam);
+  const isLastInTeamForEnvido =
+    state.mode === '1v1' ||
+    lastTeamSeatForEnvido === null ||
+    lastTeamSeatForEnvido === mySeatIdx;
+
   const canCallEnvidoBase =
     state.phase === 'PLAYING' &&
+    isLastInTeamForEnvido &&
     !state.envidoResolved &&
     !state.pendingEnvido &&
     !state.pendingFlor &&
@@ -544,18 +552,22 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           ) : (
             s.playedCards.map((pc, idx) => {
-              const offsetY = idx * stepY;
-              const offsetX = idx * stepX - ((s.playedCards.length - 1) * stepX) / 2;
-              const isTapadaHidden = Boolean(pc.tapada && !pc.tapadaRevealed && !isSelf);
-              const showFaceDown = Boolean(pc.faceDown || isTapadaHidden);
+              const hasHiddenTapada2 = Boolean(
+                s.playedCards[1]?.tapada && !s.playedCards[1]?.tapadaRevealed
+              );
+              const stackOnTapada2 = hasHiddenTapada2 && idx === 2;
+              const offsetY = stackOnTapada2 ? 1 * stepY + 3 : idx * stepY;
+              const offsetX = stackOnTapada2
+                ? 1 * stepX - ((s.playedCards.length - 1) * stepX) / 2
+                : idx * stepX - ((s.playedCards.length - 1) * stepX) / 2;
+              const isTapadaBlank = Boolean(pc.tapada && !pc.tapadaRevealed);
+              const showFaceDown = Boolean(pc.faceDown && !isTapadaBlank);
               const titleText = pc.faceDown
                 ? isSelf
                   ? `Pasaste con ${formatCardName(pc.card, state.vira)} (vale 0)`
                   : 'Carta jugada pasando (volteada, vale 0)'
-                : pc.tapada && !pc.tapadaRevealed
-                  ? isSelf
-                    ? `Tapada con ${formatCardName(pc.card, state.vira)} (solo se destapa al final si hay Truco querido)`
-                    : 'Carta tapada de 2.ª (solo se destapa al final si hay Truco querido)'
+                : isTapadaBlank
+                  ? 'Carta tapada de 2.ª (se destapa al terminar el Truco solo si fue aceptado)'
                   : pc.tapada && pc.tapadaRevealed
                     ? `Destapada: ${formatCardName(pc.card, state.vira)}`
                     : formatCardName(pc.card, state.vira);
@@ -572,14 +584,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                   <SpanishCard
                     card={pc.card}
                     vira={state.vira}
+                    blankWhite={isTapadaBlank}
                     faceDown={showFaceDown}
                     size={cardSize}
                   />
-                  {pc.tapada && !pc.tapadaRevealed && (
-                    <span className="pointer-events-none absolute bottom-1 left-1 z-20 rounded border border-[#F5C542]/65 bg-[#2A1E08]/95 px-1 py-0.5 text-[8px] font-bold text-[#FDE68A] shadow">
-                      Tapada
-                    </span>
-                  )}
                   {pc.tapada && pc.tapadaRevealed && (
                     <span className="pointer-events-none absolute bottom-1 left-1 z-20 rounded border border-[#34D399]/65 bg-[#0F5132]/95 px-1 py-0.5 text-[8px] font-bold text-[#A7F3D0] shadow">
                       Destapada
@@ -610,10 +618,18 @@ export const GameTable: React.FC<GameTableProps> = ({
       ? state.activeQuery
       : null;
 
+  const expectedEnvidoResponder = state.pendingEnvido
+    ? state.pendingEnvido.deferredToPartnerBySeat !== null &&
+      state.pendingEnvido.deferredToPartnerBySeat !== undefined
+      ? getPartnerSeat(state.pendingEnvido.deferredToPartnerBySeat, state.seats.length)
+      : state.pendingEnvido.responderSeat
+    : undefined;
+
   const envidoHandledByBotResponder =
-    state.pendingEnvido?.responderSeat !== undefined &&
-    Boolean(state.seats[state.pendingEnvido.responderSeat]?.isBot) &&
-    !state.seats[state.pendingEnvido.responderSeat]?.folded;
+    expectedEnvidoResponder !== undefined &&
+    expectedEnvidoResponder !== null &&
+    Boolean(state.seats[expectedEnvidoResponder]?.isBot) &&
+    !state.seats[expectedEnvidoResponder]?.folded;
 
   const trucoHandledByBotResponder =
     state.pendingTruco?.responderSeat !== undefined &&
@@ -623,7 +639,11 @@ export const GameTable: React.FC<GameTableProps> = ({
   const pendingEnvidoForMe =
     state.pendingEnvido &&
     state.pendingEnvido.awaitingTeam === myTeam &&
-    !envidoHandledByBotResponder
+    !envidoHandledByBotResponder &&
+    (state.mode === '1v1' ||
+      expectedEnvidoResponder === undefined ||
+      expectedEnvidoResponder === null ||
+      expectedEnvidoResponder === mySeatIdx)
       ? state.pendingEnvido
       : null;
 
@@ -663,6 +683,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       partnerAnswerStandalone ||
       pendingFlorForMe ||
       pendingEnvidoForMe ||
+      (state.pendingEnvido && state.pendingEnvido.awaitingTeam === myTeam && !envidoHandledByBotResponder) ||
       pendingTrucoForMe ||
       pendingPrivoForMe ||
       (selectedCardId && !myPlayedCardBlocked)
@@ -685,23 +706,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       </span>
       {getRoleTag(mySeatIdx) && (
         <span className="text-[#9FB2A7]">· {getRoleTag(mySeatIdx)}</span>
-      )}
-      {(mySeat?.hasFlor || mySeat?.florState === 'burned') && (
-        <span
-          className={`font-semibold ${
-            mySeat.florState === 'burned'
-              ? 'text-[#FCA5A5]'
-              : mySeat.florState === 'settled'
-                ? 'text-[#CBD8D1]'
-                : 'text-[#F5C542]'
-          }`}
-        >
-          {mySeat.florState === 'burned'
-            ? '· Flor quemada'
-            : mySeat.florState === 'settled'
-              ? '· Flor resuelta'
-              : `· Flor${mySeat.florState === 'hidden_for_ley' ? ' [Ley]' : ''}`}
-        </span>
       )}
     </div>
   );
@@ -755,7 +759,17 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onSendAction({ type: 'ask_query', queryType: 'vengo' });
+              setFloatingActionsOpen(false);
+            }}
+            className="rounded-md border border-[#38BDF8]/45 bg-[#0E2E3E] px-2 py-1.5 text-[11px] font-semibold text-[#E0F2FE] hover:bg-[#144056]"
+          >
+            ¿Voy?
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -764,7 +778,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             }}
             className="rounded-md border border-[#38BDF8]/45 bg-[#0E2E3E] px-2 py-1.5 text-[11px] font-semibold text-[#E0F2FE] hover:bg-[#144056]"
           >
-            {state.pendingTruco?.awaitingTeam === myTeam ? '¿Qué tienes?' : '¿Voy?'}
+            ¿Qué tienes?
           </button>
           <button
             type="button"
@@ -784,7 +798,9 @@ export const GameTable: React.FC<GameTableProps> = ({
             [
               ['voy', 'Voy (Haz 1.ª)'],
               ['ven', 'Ven'],
+              ['no_vengas', 'No vengas'],
               ['juega_alto', 'Juega alto'],
+              ['juega_pequeno', 'Juega bajo'],
               ['pasa', 'Juega pasando'],
             ] as const
           ).map(([dir, label]) => (
@@ -817,7 +833,6 @@ export const GameTable: React.FC<GameTableProps> = ({
               ['pega_truco_alto', 'Truco y Alto'],
               ['pega_truco_pequeno', 'Truco y Bajo'],
               ['pega_truco_pasa', 'Truco y Pasa'],
-              ['juega_pequeno', 'Juega bajo'],
               ['no_truco', 'Calma, no Truco'],
               ['no_envido', 'Calma, no Envido'],
             ] as const
@@ -841,9 +856,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'border-[#F5C542] bg-[#4D3710] text-[#FDE68A]'
                     : dir === 'no_truco' || dir === 'no_envido'
                       ? 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
-                      : dir === 'juega_pequeno'
-                        ? 'border-white/20 bg-[#123022] text-[#E3ECE7] hover:bg-white/10'
-                        : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
+                      : 'border-[#D4A843]/45 bg-[#2A200B] text-[#FDE68A] hover:bg-[#3B2C0F]'
                 }`}
               >
                 {label}
@@ -889,16 +902,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                 toggleFloatingActions(false);
                 onSendAction({ type: 'pedir_privo_flor' });
               }}
-              className="rounded-lg bg-[#D97706] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap shadow-md animate-pulse"
+              className="rounded-lg bg-[#D97706] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1202] hover:bg-[#F59E0B] whitespace-nowrap shadow-md"
               title="Pedir Flor al adversario (Ley de Privo a 21 o más pts)"
             >
               Pedir Flor (Privo)
             </button>
           )}
 
-        {/* Ley de Privo Envite (23 pts o 22x23 obligado) */}
-        {(state.scores[myTeam] === 23 ||
-          (state.scores[myTeam] === 22 && state.scores[myTeam === 0 ? 1 : 0] === 23)) &&
+        {/* Ley de Privo Envite (23 pts o 22x23 obligado; solo el último en jugar del equipo) */}
+        {isLastInTeamForEnvido &&
+          (state.scores[myTeam] === 23 ||
+            (state.scores[myTeam] === 22 && state.scores[myTeam === 0 ? 1 : 0] === 23)) &&
           state.bazaIndex === 0 &&
           mySeat?.playedCards.length === 0 &&
           !state.pendingPrivo &&
@@ -947,12 +961,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                 : 'Salir A Ley (no requiere tener Flor; puedes jugar Truco y Envido igual)'
           }
           className={`rounded-lg border px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold whitespace-nowrap transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
-            mySeat?.declaredALey || mySeat?.florState === 'hidden_for_ley'
+            mySeat?.declaredALey
               ? 'border-[#F59E0B] bg-[#3B2A0C] text-[#FDE68A]'
               : 'border-[#F59E0B]/45 bg-[#1D2412] text-[#FDE68A] hover:bg-[#2A341A]'
           }`}
         >
-          {mySeat?.declaredALey || mySeat?.florState === 'hidden_for_ley'
+          {mySeat?.declaredALey
             ? oppDeclaredALey
               ? 'Más a Ley ✓'
               : 'A Ley ✓'
@@ -988,13 +1002,9 @@ export const GameTable: React.FC<GameTableProps> = ({
           title={
             canSingFlorLey
               ? 'Cantar tu Flor guardada A Ley antes de jugar tu 2.ª carta'
-              : mySeat?.hasFlor
-                ? 'Cantar Flor o envidar tu Flor'
-                : 'Requiere tener Flor'
+              : 'Cantar Flor o envidar tu Flor'
           }
-          className={`rounded-lg bg-[#F59E0B] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1204] hover:bg-[#FBBF24] disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap ${
-            canSingFlorLey ? 'ring-2 ring-[#FDE68A]' : ''
-          }`}
+          className="rounded-lg bg-[#F59E0B] px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-bold text-[#1F1204] hover:bg-[#FBBF24] disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
         >
           {canSingFlorLey ? '¡Flor! (A Ley)' : 'Flor'}
         </button>
@@ -1050,10 +1060,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onSendAction({ type: 'answer_query', answer: 'Juega la mayor' })}
+                onClick={() => onSendAction({ type: 'answer_query', answer: 'No vengas' })}
                 className="rounded-lg bg-[#0284C7] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0EA5E9] whitespace-nowrap"
               >
-                Juega la mayor
+                No vengas
               </button>
             </>
           ) : queryForMe.type === 'vengo_fallback' ? (
@@ -1103,7 +1113,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               >
                 Calma, aún no pegues Truco
               </button>
-              {(['¡Vente / Voy!', 'Tengo algo', 'Tengo poco', 'No tengo nada'] as JuegoQueryAnswer[]).map((ans) => (
+              {(['Ven', 'Tengo algo', 'Tengo poco', 'No tengo nada'] as JuegoQueryAnswer[]).map((ans) => (
                 <button
                   key={ans}
                   type="button"
@@ -1431,6 +1441,29 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
+      {state.pendingEnvido &&
+        state.pendingEnvido.awaitingTeam === myTeam &&
+        !pendingEnvidoForMe &&
+        !envidoHandledByBotResponder && (
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#D4A843]/50 bg-[#23190B]/95 px-3 py-1.5 shadow-xl">
+            <span className="text-[11px] font-semibold text-[#FDE68A]">
+              Envido pendiente · Canta{' '}
+              {expectedEnvidoResponder !== undefined && expectedEnvidoResponder !== null
+                ? state.seats[expectedEnvidoResponder]?.name
+                : 'el último en jugar'}
+            </span>
+            {canSingFlorEntrada && (
+              <button
+                type="button"
+                onClick={() => onSendAction({ type: 'sing_flor_entrada' })}
+                className="rounded-lg bg-[#F59E0B] px-2.5 py-1 text-[11px] font-bold text-[#1F1204] hover:bg-[#FBBF24] whitespace-nowrap"
+              >
+                ¡Flor! (Anular)
+              </button>
+            )}
+          </div>
+        )}
+
       {pendingPrivoForMe && (
         <div className="flex flex-col items-center gap-1.5 rounded-xl border border-[#D97706]/80 bg-[#251A08]/96 px-3 py-2 shadow-2xl">
           <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -1651,14 +1684,21 @@ export const GameTable: React.FC<GameTableProps> = ({
               <span
                 key={idx}
                 className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                  w === 'parda'
+                  w === 'parda' || w === 'oculta'
                     ? 'bg-slate-600/70 text-slate-100'
                     : w === myTeam
                       ? 'bg-[#10B981]/30 text-[#6EE7B7] border border-[#10B981]/50'
                       : 'bg-[#F59E0B]/25 text-[#FDE68A] border border-[#F59E0B]/45'
                 }`}
               >
-                R{idx + 1}: {w === 'parda' ? 'Parda' : w === myTeam ? 'Nos.' : 'Ellos'}
+                R{idx + 1}:{' '}
+                {w === 'oculta'
+                  ? 'Tapada'
+                  : w === 'parda'
+                    ? 'Parda'
+                    : w === myTeam
+                      ? 'Nos.'
+                      : 'Ellos'}
               </span>
             ))}
           </div>

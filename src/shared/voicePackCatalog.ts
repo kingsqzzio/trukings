@@ -404,13 +404,6 @@ export const VOICE_PACK_ENTRIES: VoicePackEntry[] = [
     style: 'Reassuring, low-voiced Venezuelan Spanish signal to skip Envido',
   },
   {
-    id: 'r_vente_voy',
-    text: '¡Vente / Voy!',
-    spokenText: '¡Vente, voy!',
-    category: 'sena',
-    style: 'Confident, upbeat Venezuelan Spanish partner reply ready to back up',
-  },
-  {
     id: 'r_no_vengas',
     text: 'No vengas',
     spokenText: 'No vengas.',
@@ -461,8 +454,8 @@ export const VOICE_PACK_ENTRIES: VoicePackEntry[] = [
   },
 ];
 
-// Conservative estimate (~44 KB per short 24kHz WAV clip across male + female voices)
-export const ESTIMATED_BYTES_PER_CLIP = 44 * 1024;
+// Measured ~39 KB per trimmed 16kHz WAV clip across male + female voices (~4.6 MB total)
+export const ESTIMATED_BYTES_PER_CLIP = 39 * 1024;
 export const ESTIMATED_TOTAL_PACK_BYTES =
   VOICE_PACK_ENTRIES.length * 2 * ESTIMATED_BYTES_PER_CLIP;
 

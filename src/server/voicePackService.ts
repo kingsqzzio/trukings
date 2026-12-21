@@ -24,6 +24,7 @@ const audioAi = GEMINI_KEY
     })
   : null;
 
+const BUNDLED_ROOT = path.join(process.cwd(), 'public', 'voice-pack', VOICE_PACK_VERSION);
 const CACHE_ROOT = path.join(process.cwd(), '.trukings_voice_cache', VOICE_PACK_VERSION);
 const inFlightRequests = new Map<string, Promise<Buffer>>();
 
@@ -33,18 +34,31 @@ function ensureDirSync(dir: string) {
   }
 }
 
+function getBundledClipPath(gender: VoicePackGender, entryId: string): string {
+  const safeGender = gender === 'female' ? 'female' : 'male';
+  const safeId = entryId.replace(/[^a-z0-9_]/gi, '_');
+  return path.join(BUNDLED_ROOT, safeGender, `${safeId}.wav`);
+}
+
 function getClipCachePath(gender: VoicePackGender, entryId: string): string {
   const safeGender = gender === 'female' ? 'female' : 'male';
   const safeId = entryId.replace(/[^a-z0-9_]/gi, '_');
   return path.join(CACHE_ROOT, safeGender, `${safeId}.wav`);
 }
 
+function resolveExistingClipPath(gender: VoicePackGender, entryId: string): string | null {
+  const bundled = getBundledClipPath(gender, entryId);
+  if (fs.existsSync(bundled)) return bundled;
+  const cached = getClipCachePath(gender, entryId);
+  if (fs.existsSync(cached)) return cached;
+  return null;
+}
+
 export function isVoicePackServiceAvailable(): boolean {
   if (audioAi) return true;
-  // Also allow serving pre-warmed cached clips if already generated on disk
+  // Also allow serving pre-bundled or cached clips if already present on disk
   try {
-    const sample = getClipCachePath('male', VOICE_PACK_ENTRIES[0].id);
-    return fs.existsSync(sample);
+    return resolveExistingClipPath('male', VOICE_PACK_ENTRIES[0].id) !== null;
   } catch {
     return false;
   }
@@ -56,14 +70,13 @@ export function getVoicePackManifest() {
   const genders: VoicePackGender[] = ['male', 'female'];
   for (const gender of genders) {
     for (const entry of VOICE_PACK_ENTRIES) {
-      const p = getClipCachePath(gender, entry.id);
+      const p = resolveExistingClipPath(gender, entry.id);
+      if (!p) continue;
       try {
-        if (fs.existsSync(p)) {
-          const stat = fs.statSync(p);
-          if (stat.size > 44) {
-            cachedClips++;
-            cachedBytes += stat.size;
-          }
+        const stat = fs.statSync(p);
+        if (stat.size > 44) {
+          cachedClips++;
+          cachedBytes += stat.size;
         }
       } catch {
         // Ignore single file stat error
@@ -100,10 +113,11 @@ export async function getOrGenerateVoiceClip(
     throw new Error(`Clip de voz no encontrado: ${entryId}`);
   }
 
+  const existingPath = resolveExistingClipPath(gender, entry.id);
   const cachePath = getClipCachePath(gender, entry.id);
   try {
-    if (fs.existsSync(cachePath)) {
-      const existing = await fs.promises.readFile(cachePath);
+    if (existingPath) {
+      const existing = await fs.promises.readFile(existingPath);
       if (existing.length > 44) {
         return existing;
       }

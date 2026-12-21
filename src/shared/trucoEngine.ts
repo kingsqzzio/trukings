@@ -281,6 +281,15 @@ export function hasFlor(cards: Card[], vira: Card | null): boolean {
   return cards[0].suit === cards[1].suit && cards[1].suit === cards[2].suit;
 }
 
+/**
+ * Flor Reservada: Perico + Perica in the same hand.
+ * Always wins Flor at hand end even if not sung, and wins any accepted Envite even if rivals have no Flor.
+ */
+export function hasFlorReservada(cards: Card[], vira: Card | null): boolean {
+  if (cards.length !== 3) return false;
+  return cards.some((c) => isPerico(c, vira)) && cards.some((c) => isPerica(c, vira));
+}
+
 export function calculateFlorPoints(cards: Card[], vira: Card | null): number {
   if (!hasFlor(cards, vira)) return 0;
   const pco = cards.find((c) => isPerico(c, vira));
@@ -336,7 +345,7 @@ export function getRecommendedJuegoAnswer(
 
   // High: Perico (100), Perica (95), Espadilla (90), Bastillo (85), or multiple good cards
   if (maxPower >= 85 || mediumCount >= 2) {
-    return '¡Vente / Voy!';
+    return 'Ven';
   }
   // Solid: 7 bravo (75-80), 3 (70)
   if (maxPower >= 70) {
@@ -372,6 +381,28 @@ export function getPartnerSeat(seat: number, totalSeats: number): number | null 
 
 export function getTeamForSeat(seat: number): TeamId {
   return (seat % 2 === 0 ? 0 : 1) as TeamId;
+}
+
+/**
+ * Returns the seat index of the teammate who plays LAST in turn order
+ * (starting from manoSeat), skipping folded players.
+ */
+export function getLastTeamPlayerInOrder(
+  seats: ReadonlyArray<{ team: TeamId; folded: boolean }>,
+  manoSeat: number,
+  team: TeamId
+): number | null {
+  const total = seats.length;
+  if (total === 0) return null;
+  let lastSeat: number | null = null;
+  for (let i = 0; i < total; i++) {
+    const sIdx = (manoSeat + i) % total;
+    const seat = seats[sIdx];
+    if (seat && seat.team === team && !seat.folded) {
+      lastSeat = sIdx;
+    }
+  }
+  return lastSeat;
 }
 
 export function formatCardName(card: Card, vira: Card | null = null): string {
@@ -415,7 +446,7 @@ export function resolveBazaWinner(
  * Determine overall Truco hand winner from bazaWinners so far, or null if hand continues.
  */
 export function resolveTrucoHandWinner(
-  bazaWinners: Array<TeamId | 'parda'>,
+  bazaWinners: Array<TeamId | 'parda' | 'oculta'>,
   manoTeam: TeamId
 ): TeamId | null {
   if (bazaWinners.length === 0) return null;
@@ -427,17 +458,18 @@ export function resolveTrucoHandWinner(
   if (bazaWinners.length === 1) return null;
 
   if (bazaWinners.length === 2) {
-    if (b1 !== 'parda' && b2 === 'parda') return b1; // Won 1st, tied 2nd -> B1 wins
+    if (b2 === 'oculta') return null; // Never decide hand before 3rd baza when Baza 2 is tapada/oculta
+    if (b1 !== 'parda' && b1 !== 'oculta' && b2 === 'parda') return b1; // Won 1st, tied 2nd -> B1 wins
     if (b1 === 'parda' && b2 !== 'parda') return b2; // Tied 1st, won 2nd -> B2 wins
-    if (b1 !== 'parda' && b2 !== 'parda' && b1 === b2) return b1; // Won 1st and 2nd
+    if (b1 !== 'parda' && b1 !== 'oculta' && b2 !== 'parda' && b1 === b2) return b1; // Won 1st and 2nd
     return null; // Need 3rd baza (either 1-1 split or both parda)
   }
 
   // 3 bazas completed
-  if (b3 !== 'parda') return b3;
+  if (b3 !== 'parda' && b3 !== 'oculta') return b3;
   // b3 is parda:
-  if (b1 !== 'parda') return b1; // 1st baza winner breaks 3rd parda tie
-  if (b2 !== 'parda') return b2;
+  if (b1 !== 'parda' && b1 !== 'oculta') return b1; // 1st baza winner breaks 3rd parda tie
+  if (b2 !== 'parda' && b2 !== 'oculta') return b2;
   return manoTeam; // All 3 pardas -> Mano wins!
 }
 

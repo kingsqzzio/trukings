@@ -6,6 +6,7 @@ interface SpanishCardProps {
   card?: Card;
   vira?: Card | null;
   faceDown?: boolean;
+  blankWhite?: boolean;
   size?: 'xxs' | 'xs' | 'sm' | 'play' | 'md' | 'lg';
   deckStyle?: DeckStyle;
   clickable?: boolean;
@@ -123,6 +124,7 @@ function getCardImageSrc(card: Card, deck: DeckStyle): string {
 export const SpanishCard: React.FC<SpanishCardProps> = ({
   card,
   faceDown = false,
+  blankWhite = false,
   size = 'md',
   deckStyle,
   clickable = false,
@@ -143,6 +145,16 @@ export const SpanishCard: React.FC<SpanishCardProps> = ({
   }, [activeDeck, card?.id]);
 
   const baseDims = SIZE_CLASSES[size];
+
+  if (blankWhite) {
+    return (
+      <div
+        role="img"
+        aria-label="Carta tapada blanca"
+        className={`relative select-none overflow-hidden border border-[#CBD5E1] bg-white shadow-lg transition-transform duration-150 ${baseDims} ${className}`}
+      />
+    );
+  }
 
   if (faceDown || !card) {
     return (

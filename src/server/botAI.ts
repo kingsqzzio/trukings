@@ -2,6 +2,7 @@ import {
   calculateFaltaPoints,
   evaluateTrucoStrength,
   getCardPower,
+  getLastTeamPlayerInOrder,
   getPartnerSeat,
   getPlayedCardPower,
   getRecommendedEnvidoAnswer,
@@ -103,7 +104,6 @@ export function updateProfileFromHand(
   ) {
     let matched = false;
     if (
-      telemetry.humanQueryAnswer === '¡Vente / Voy!' ||
       telemetry.humanQueryAnswer === 'Tengo juego / Vente' ||
       telemetry.humanQueryAnswer === 'Tengo algo' ||
       telemetry.humanQueryAnswer === 'Tengo poco' ||
@@ -111,8 +111,7 @@ export function updateProfileFromHand(
     ) {
       matched =
         telemetry.humanQueryAnswer === actualJuego ||
-        (telemetry.humanQueryAnswer === '¡Vente / Voy!' && actualJuego === 'Tengo juego / Vente') ||
-        (telemetry.humanQueryAnswer === 'Tengo juego / Vente' && actualJuego === '¡Vente / Voy!');
+        (telemetry.humanQueryAnswer === 'Tengo juego / Vente' && actualJuego === 'Ven');
     } else {
       matched =
         telemetry.humanQueryAnswer === envidoPts ||
@@ -321,12 +320,23 @@ export function decideBotAction(
     !state.activeQuery.answerText
   ) {
     if (state.activeQuery.type === 'vengo') {
+      let oppMax = -1;
+      for (const p of state.currentBazaCards) {
+        if (p.team !== botTeam) {
+          const pwr = getPlayedCardPower(p, state.vira);
+          if (pwr > oppMax) oppMax = pwr;
+        }
+      }
+      if (oppMax >= 0) {
+        const canBeat = bot.hand.some((c) => getCardPower(c, state.vira) > oppMax);
+        return { type: 'answer_query', answer: canBeat ? 'Ven' : 'No vengas' };
+      }
       const canCover = bot.hand.some((c) => getCardPower(c, state.vira) >= 65);
       return { type: 'answer_query', answer: canCover ? 'Voy' : 'Ven' };
     }
 
     if (state.activeQuery.type === 'juego') {
-      // Exact rule: If partner asks "¿Voy?" when facing a rival card on board, say ¡Vente / Voy! ONLY if I can beat it
+      // Exact rule: If partner asks "¿Qué tienes?" when facing a rival card on board, say Ven ONLY if I can beat it
       if (!state.pendingTruco) {
         let oppMaxPower = -1;
         let teamMaxPower = -1;
@@ -342,7 +352,7 @@ export function decideBotAction(
         if (oppMaxPower >= 0 && oppMaxPower > teamMaxPower) {
           const canBeatRival =
             !botAlreadyPlayedBaza && bot.hand.some((c) => getCardPower(c, state.vira) > oppMaxPower);
-          return { type: 'answer_query', answer: canBeatRival ? '¡Vente / Voy!' : 'No vengas' };
+          return { type: 'answer_query', answer: canBeatRival ? 'Ven' : 'No vengas' };
         }
       }
 
@@ -438,10 +448,14 @@ export function decideBotAction(
     return { type: 'accept_flor' };
   }
 
-  // 3. Pending Envido response (responder to the right consults partner in 2v2!)
+  // 3. Pending Envido response (last active player in team decides in 2v2 unless deferred!)
   if (state.pendingEnvido && state.pendingEnvido.awaitingTeam === botTeam) {
     const isPie = botSeat === state.dealerSeat;
     if (bot.hasFlor && bot.florState === 'available' && bot.playedCards.length === 0) {
+      // With Flor Reservada (Perico+Perica), accept Envido so we collect BOTH Flor and the accepted Envido!
+      if (bot.hasFlorReservada) {
+        return { type: 'accept_envido' };
+      }
       if (
         !isPie &&
         totalSeats === 4 &&
@@ -452,6 +466,20 @@ export function decideBotAction(
         return { type: 'defer_envido_to_partner' };
       }
       return { type: 'sing_flor_entrada' };
+    }
+    const expectedResponder =
+      state.pendingEnvido.deferredToPartnerBySeat !== null &&
+      state.pendingEnvido.deferredToPartnerBySeat !== undefined
+        ? getPartnerSeat(state.pendingEnvido.deferredToPartnerBySeat, totalSeats)
+        : state.pendingEnvido.responderSeat;
+    if (
+      totalSeats === 4 &&
+      expectedResponder !== undefined &&
+      expectedResponder !== null &&
+      !state.seats[expectedResponder]?.folded &&
+      expectedResponder !== botSeat
+    ) {
+      return null;
     }
     if (bot.florState === 'hidden_for_ley') {
       if (
@@ -593,7 +621,7 @@ export function decideBotAction(
     const partnerSaysEmpty = ans === 'No tengo nada' || ans === 'No vengas';
     const partnerSaysWeak = partnerSaysEmpty || ans === 'Tengo poco';
     const partnerSaysStrong =
-      ans === '¡Vente / Voy!' ||
+      ans === 'Ven' ||
       ans === 'Tengo juego / Vente' ||
       ans === '¡Auméntale!' ||
       ans === 'Tengo algo';
@@ -606,7 +634,7 @@ export function decideBotAction(
         return { type: 'decline_truco' };
       }
       const trust = partner.isBot ? 0.92 : partnerProfile.query_trust;
-      if (ans === '¡Vente / Voy!' || ans === 'Tengo juego / Vente') {
+      if (ans === 'Ven' || ans === 'Tengo juego / Vente') {
         strength += Math.round(18 * trust);
       } else if (ans === 'Tengo algo') {
         strength += Math.round(10 * trust);
@@ -820,12 +848,16 @@ export function decideBotAction(
     return { type: 'pedir_privo_flor' };
   }
 
-  // 2. Privo de Envite (cuando el equipo tiene 23 puntos, o 22 vs 23 cantando por obligado):
+  const lastTeamSeat = getLastTeamPlayerInOrder(state.seats, state.manoSeat, botTeam);
+  const isLastInTeamForEnvido = totalSeats === 2 || lastTeamSeat === null || lastTeamSeat === botSeat;
+
+  // 2. Privo de Envite (cuando el equipo tiene 23 puntos, o 22 vs 23 cantando por obligado; siempre el último en jugar):
   const myPrivoScore = state.scores[botTeam];
   const oppPrivoScore = state.scores[botTeam === 0 ? 1 : 0];
   const isObligadoMatch =
     (myPrivoScore === 23 && oppPrivoScore === 22) || (myPrivoScore === 22 && oppPrivoScore === 23);
   if (
+    isLastInTeamForEnvido &&
     (myPrivoScore === 23 || isObligadoMatch) &&
     state.bazaIndex === 0 &&
     bot.playedCards.length === 0 &&
@@ -906,9 +938,8 @@ export function decideBotAction(
   const partnerPlayedThisBaza = Boolean(
     partner && state.currentBazaCards.some((c) => c.seat === partner.seat)
   );
-  // In 2v2 Baza 1, ONLY the teammate acting last among the pair initiates Envido (unless human partner answered high)
-  const canInitiateEnvidoByOrder =
-    totalSeats === 2 || !partner || partner.folded || partnerPlayedThisBaza;
+  // In 2v2 Baza 1, ONLY the teammate acting last among the pair initiates Envido
+  const canInitiateEnvidoByOrder = isLastInTeamForEnvido;
 
   // Evaluate whether bot wants to call Envido right now (or asks human partner in Baza 1)
   const canCheckEnvidoBaza1 =
@@ -924,7 +955,7 @@ export function decideBotAction(
   if (teamQuery?.type === 'juego' && teamQuery.answerText) {
     if (
       teamQuery.answerText === '¡Auméntale!' ||
-      teamQuery.answerText === '¡Vente / Voy!' ||
+      teamQuery.answerText === 'Ven' ||
       teamQuery.answerText === 'Tengo juego / Vente'
     ) {
       trucoStrength += 14;
@@ -1028,7 +1059,7 @@ export function decideBotAction(
   const humanSaidYesTruco =
     teamQuery?.type === 'juego' &&
     (teamQuery.answerText === '¡Auméntale!' ||
-      teamQuery.answerText === '¡Vente / Voy!' ||
+      teamQuery.answerText === 'Ven' ||
       teamQuery.answerText === 'Tengo juego / Vente');
 
   const botWantsTruco =
@@ -1058,25 +1089,24 @@ export function decideBotAction(
     partner &&
     !partner.folded &&
     canCheckEnvidoBaza1 &&
+    canInitiateEnvidoByOrder &&
     !humanSaidNoEnvido &&
     (!activeDirective || activeDirective === 'no_truco') &&
     !telemetry.botQueriedEnvidoThisHand &&
     (!state.activeQuery || Boolean(state.activeQuery.answerText)) &&
-    (!partner.isBot
-      ? canInitiateEnvidoByOrder || botWantsTruco || bot.envidoPoints >= 24
-      : canInitiateEnvidoByOrder && (bot.envidoPoints >= 24 || Math.random() < persona.envidoBluffRate * 0.65))
+    (!partner.isBot || bot.envidoPoints >= 24 || Math.random() < persona.envidoBluffRate * 0.65)
   ) {
     return { type: 'ask_query', queryType: 'envido' };
   }
 
-  // Call Envido in Baza 1 (only if no Flor was sung; real strength OR partner Envido report OR slow-play bait)
+  // Call Envido in Baza 1 (only by the team's last player in turn order)
   const partnerReportedStrongEnvido =
     teamQuery?.type === 'envido' &&
     (teamQuery.answerText === '¡Auméntale!' ||
       teamQuery.answerText === 'Envite Alto' ||
       teamQuery.answerText === 'Envido Alto');
 
-  if (canCheckEnvidoBaza1 && !humanSaidNoEnvido && (canInitiateEnvidoByOrder || partnerReportedStrongEnvido)) {
+  if (canCheckEnvidoBaza1 && !humanSaidNoEnvido && canInitiateEnvidoByOrder) {
     let effEnvido = bot.envidoPoints;
     if (bot.peekedPartnerCard && bot.peekedPartnerCard.rank === 7) effEnvido += 1.5;
     if (teamQuery?.type === 'envido' && teamQuery.answerText) {
@@ -1146,29 +1176,6 @@ export function decideBotAction(
   // Call Truco / Raise Truco
   if (botWantsTruco) {
     return { type: 'call_truco' };
-  }
-
-  // If partner told bot "No vengas" on "¿Tengo que ir?", check if bot can actually beat with >= 2;
-  // if NOT, come back and ask partner ("No puedo con algo mayor, ¿juego la mayor o paso?")!
-  if (
-    state.vengoResolvedBaza === state.bazaIndex &&
-    state.activeQuery &&
-    state.activeQuery.type === 'vengo' &&
-    state.activeQuery.answerText === 'No vengas' &&
-    state.seats[state.activeQuery.fromSeat]?.team === botTeam &&
-    !activeDirective
-  ) {
-    const sortedAscCheck = [...bot.hand].sort(
-      (a, b) => getCardPower(a, state.vira) - getCardPower(b, state.vira)
-    );
-    const topCard = sortedAscCheck[sortedAscCheck.length - 1];
-    const topPower = topCard ? getCardPower(topCard, state.vira) : 0;
-    const canHoldWithTwoOrMore =
-      topPower >= 65 &&
-      (oppCurrentMax < 0 || topPower > oppCurrentMax || (wonBaza1 && topPower === oppCurrentMax));
-    if (!canHoldWithTwoOrMore && totalSeats === 4 && partner && !partner.isBot && !partner.folded) {
-      return { type: 'ask_query', queryType: 'vengo_fallback' };
-    }
   }
 
   // When bot partner plays BEFORE human partner in 2v2 (Baza 1 & Baza 2 only), ask "¿Tengo que ir?" and wait until human answers!
@@ -1316,29 +1323,9 @@ function chooseBotCard(
       sayText: 'No tengo nada',
     };
   }
-  if (vengoAns === 'Juega la mayor') {
-    const topCard = sortedAsc[sortedAsc.length - 1];
-    const topPower = getCardPower(topCard, state.vira);
-    return {
-      card: topCard,
-      faceDown: false,
-      ...(topPower < 65 ? { sayText: 'No tengo nada' } : {}),
-    };
-  }
-  if (vengoAns === 'No vengas') {
-    const topCard = sortedAsc[sortedAsc.length - 1];
-    const topPower = getCardPower(topCard, state.vira);
-    const canHoldWithTwoOrMore =
-      topPower >= 65 &&
-      (oppMaxPower < 0 || topPower > oppMaxPower || (wonBaza1 && topPower === oppMaxPower));
-    if (canHoldWithTwoOrMore) {
-      return { card: topCard, faceDown: false };
-    }
-    return {
-      card: sortedAsc[0],
-      faceDown: canPlayFaceDown,
-      sayText: 'Tengo que ir',
-    };
+  if (vengoAns === 'No vengas' || vengoAns === 'Juega la mayor') {
+    // "No vengas" = play the highest card you hold
+    return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
   }
 
   // Explicit directives from partner (including Truco+play combos):
@@ -1348,10 +1335,14 @@ function chooseBotCard(
   if (
     directive === 'juega_pequeno' ||
     directive === 'pega_truco_pequeno' ||
-    (directive as string) === 'ven'
+    directive === 'ven'
   ) {
     // "Ven" / "Juega bajo" = play the lowest card you hold
     return { card: sortedAsc[0], faceDown: false };
+  }
+  if (directive === 'no_vengas') {
+    // "No vengas" = play the highest card you hold
+    return { card: sortedAsc[sortedAsc.length - 1], faceDown: false };
   }
   if (directive === 'juega_alto' || directive === 'pega_truco_alto') {
     const topCard = sortedAsc[sortedAsc.length - 1];

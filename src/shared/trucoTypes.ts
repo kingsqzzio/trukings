@@ -23,7 +23,6 @@ export type TrucoLevel = 0 | 1 | 2 | 3 | 4;
 
 export type JuegoQueryAnswer =
   | '¡Auméntale!'
-  | '¡Vente / Voy!'
   | 'Tengo juego / Vente'
   | 'Tengo algo'
   | 'Tengo poco'
@@ -119,7 +118,8 @@ export type PartnerDirective =
   | 'pega_truco_pasa'
   | 'no_truco'
   | 'no_envido'
-  | 'ven';
+  | 'ven'
+  | 'no_vengas';
 
 export interface PendingPrivo {
   kind: 'flor' | 'envido';
@@ -154,6 +154,7 @@ export interface PlayerSeat {
   playedCards: PlayedCard[];
   peekedPartnerCard?: Card | null;
   hasFlor: boolean;
+  hasFlorReservada?: boolean;
   florState: 'none' | 'available' | 'sung_entrada' | 'hidden_for_ley' | 'sung_ley' | 'burned' | 'settled';
   declaredALey?: boolean;
   leyEnvidoAmount?: number;
@@ -239,7 +240,7 @@ export interface TrucoGameState {
   manoSeat: number;
   turnSeat: number;
   bazaIndex: 0 | 1 | 2;
-  bazaWinners: Array<TeamId | 'parda'>;
+  bazaWinners: Array<TeamId | 'parda' | 'oculta'>;
   currentBazaCards: PlayedCard[];
   allBazasCards: PlayedCard[][];
   vira: Card | null;

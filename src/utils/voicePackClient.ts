@@ -5,12 +5,13 @@ import {
   findVoicePackEntryForPhrase,
   type VoicePackGender,
 } from '../shared/voicePackCatalog';
-import { BASE_PATH, getApiUrl } from './apiClient';
+import { BASE_PATH, getApiUrl, isLocalApkEnvironment } from './apiClient';
 
 export type NetworkWifiStatus = 'wifi' | 'cellular' | 'offline' | 'unknown';
 
 export interface VoicePackStatus {
   version: string;
+  bundledInApk: boolean;
   installed: boolean;
   enabled: boolean;
   clipCount: number;
@@ -41,6 +42,7 @@ const DB_NAME = 'trukings_voice_pack_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'clips';
 const META_STORAGE_KEY = 'trukings_voice_pack_meta_v1';
+const APK_ENABLED_KEY = 'trukings_voice_pack_apk_enabled';
 
 const TOTAL_CLIPS = VOICE_PACK_ENTRIES.length * 2;
 
@@ -57,9 +59,43 @@ function makeClipKey(gender: VoicePackGender, entryId: string): string {
   return `${VOICE_PACK_VERSION}:${gender}:${entryId}`;
 }
 
+function getStaticBundledClipUrl(gender: VoicePackGender, entryId: string): string {
+  const safeGender = gender === 'female' ? 'female' : 'male';
+  const safeId = entryId.replace(/[^a-z0-9_]/gi, '_');
+  return `${BASE_PATH}/voice-pack/${VOICE_PACK_VERSION}/${safeGender}/${safeId}.wav`;
+}
+
+function loadApkEnabledPref(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = localStorage.getItem(APK_ENABLED_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
 function loadInitialStatus(): VoicePackStatus {
+  const inApk = typeof window !== 'undefined' && isLocalApkEnvironment();
+  if (inApk) {
+    return {
+      version: VOICE_PACK_VERSION,
+      bundledInApk: true,
+      installed: true,
+      enabled: loadApkEnabledPref(),
+      clipCount: TOTAL_CLIPS,
+      totalClips: TOTAL_CLIPS,
+      totalBytes: ESTIMATED_TOTAL_PACK_BYTES,
+      estimatedTotalBytes: ESTIMATED_TOTAL_PACK_BYTES,
+      downloading: false,
+      progressDone: TOTAL_CLIPS,
+      progressTotal: TOTAL_CLIPS,
+      lastError: null,
+    };
+  }
   const base: VoicePackStatus = {
     version: VOICE_PACK_VERSION,
+    bundledInApk: false,
     installed: false,
     enabled: false,
     clipCount: 0,
@@ -92,6 +128,10 @@ function loadInitialStatus(): VoicePackStatus {
 function persistMeta(status: VoicePackStatus) {
   if (typeof window === 'undefined') return;
   try {
+    if (status.bundledInApk) {
+      localStorage.setItem(APK_ENABLED_KEY, status.enabled ? '1' : '0');
+      return;
+    }
     const meta: VoicePackMeta = {
       version: status.version,
       installed: status.installed,
@@ -253,6 +293,10 @@ function revokeMemoryUrls() {
 
 export async function initVoicePackCache(): Promise<void> {
   if (typeof window === 'undefined' || hydratedOnce) return;
+  if (runtimeStatus.bundledInApk) {
+    hydratedOnce = true;
+    return;
+  }
   if (hydratingPromise) return hydratingPromise;
 
   hydratingPromise = (async () => {
@@ -294,12 +338,15 @@ export function getCachedVoiceClipUrlForPhrase(
   if (!isVoicePackActive()) return null;
   const entry = findVoicePackEntryForPhrase(rawPhrase);
   if (!entry) return null;
+  if (runtimeStatus.bundledInApk) {
+    return getStaticBundledClipUrl(gender, entry.id);
+  }
   const key = makeClipKey(gender, entry.id);
   return memoryClipUrls.get(key) ?? null;
 }
 
 export function setVoicePackEnabled(enabled: boolean) {
-  if (!runtimeStatus.installed) return;
+  if (!runtimeStatus.installed && !runtimeStatus.bundledInApk) return;
   updateStatus({ enabled, lastError: null });
 }
 
@@ -311,6 +358,7 @@ export function cancelVoicePackDownload() {
 }
 
 export async function uninstallVoicePack(): Promise<void> {
+  if (runtimeStatus.bundledInApk) return;
   cancelVoicePackDownload();
   revokeMemoryUrls();
   try {
@@ -336,6 +384,13 @@ export async function fetchRemoteVoiceManifest(): Promise<{
   estimatedTotalBytes: number;
   totalClips: number;
 } | null> {
+  if (runtimeStatus.bundledInApk) {
+    return {
+      available: true,
+      estimatedTotalBytes: ESTIMATED_TOTAL_PACK_BYTES,
+      totalClips: TOTAL_CLIPS,
+    };
+  }
   try {
     const res = await fetch(getApiUrl(`${BASE_PATH}/api/voice-pack/manifest`), {
       method: 'GET',
@@ -368,6 +423,7 @@ export async function fetchRemoteVoiceManifest(): Promise<{
 export async function downloadVoicePack(options?: {
   allowUnknownWithConfirm?: boolean;
 }): Promise<boolean> {
+  if (runtimeStatus.bundledInApk) return true;
   if (runtimeStatus.downloading) return false;
 
   const net = getNetworkWifiStatus();
@@ -389,14 +445,6 @@ export async function downloadVoicePack(options?: {
   }
 
   await initVoicePackCache();
-
-  const manifest = await fetchRemoteVoiceManifest();
-  if (!manifest || !manifest.available) {
-    updateStatus({
-      lastError: 'El servicio de voces humanizadas no está disponible en este momento.',
-    });
-    return false;
-  }
 
   const abortController = new AbortController();
   currentDownloadAbort = abortController;
@@ -440,7 +488,7 @@ export async function downloadVoicePack(options?: {
 
   let cursor = 0;
   let fatalError: string | null = null;
-  const CONCURRENCY = 3;
+  const CONCURRENCY = 4;
 
   const worker = async () => {
     while (cursor < pendingTasks.length) {
@@ -458,28 +506,44 @@ export async function downloadVoicePack(options?: {
       if (!task) return;
 
       try {
-        const res = await fetch(
-          getApiUrl(`${BASE_PATH}/api/voice-pack/clip/${task.gender}/${task.entryId}`),
-          {
-            method: 'GET',
-            credentials: 'include',
-            signal: abortController.signal,
-          }
-        );
-        if (!res.ok) {
-          let errMsg = `Error ${res.status} al descargar audio`;
-          try {
-            const payload = (await res.json()) as { error?: string };
-            if (payload?.error) errMsg = payload.error;
-          } catch {
-            // Non-JSON error body
-          }
-          fatalError = errMsg;
-          abortController.abort();
-          return;
+        let blob: Blob | null = null;
+        // Try static bundled asset first (fast CDN/local serve without touching API)
+        const staticRes = await fetch(getStaticBundledClipUrl(task.gender, task.entryId), {
+          method: 'GET',
+          signal: abortController.signal,
+        });
+        const staticType = (staticRes.headers.get('content-type') || '').toLowerCase();
+        if (staticRes.ok && (staticType.includes('audio') || staticType.includes('octet-stream'))) {
+          const candidate = await staticRes.blob();
+          if (candidate.size > 44) blob = candidate;
         }
-        const blob = await res.blob();
-        if (blob.size <= 44) {
+
+        // Fall back to API endpoint if static clip is absent
+        if (!blob) {
+          const res = await fetch(
+            getApiUrl(`${BASE_PATH}/api/voice-pack/clip/${task.gender}/${task.entryId}`),
+            {
+              method: 'GET',
+              credentials: 'include',
+              signal: abortController.signal,
+            }
+          );
+          if (!res.ok) {
+            let errMsg = `Error ${res.status} al descargar audio`;
+            try {
+              const payload = (await res.json()) as { error?: string };
+              if (payload?.error) errMsg = payload.error;
+            } catch {
+              // Non-JSON error body
+            }
+            fatalError = errMsg;
+            abortController.abort();
+            return;
+          }
+          blob = await res.blob();
+        }
+
+        if (!blob || blob.size <= 44) {
           fatalError = 'Clip de audio recibido incompleto.';
           abortController.abort();
           return;
